@@ -4,8 +4,8 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "netlab-topogen"
-version = "0.7.0"
-description = "Generate NetGraph backbone scenarios from US Census urban areas and TIGER/Line roads."
+version = "0.9.0.dev1"
+description = "Generate NetLab model documents with Python recipes."
 readme = "README.md"
 authors = [{ name = "Andrey Golovanov" }]
 license = "MIT"
@@ -29,27 +29,24 @@ classifiers = [
 ]
 
 dependencies = [
-    "pyyaml",
     "numpy",
+    "netlab-model>=0.3.0.dev1,<0.4",
+]
+
+[project.optional-dependencies]
+geography = [
     "pandas",
-    "matplotlib",
-    # Geographic processing
     "pyproj",
     "geopandas",
     "shapely",
     "scipy",
     "networkx",
-    "contextily",
-    # Strict schema validation at runtime
     "jsonschema",
-    # NetGraph ecosystem
-    "ngraph>=0.27.0,<0.28",
 ]
-
-# Dev / CI extras
-[project.optional-dependencies]
 dev = [
+    "netlab-topogen[geography]",
     # testing
+    "pyyaml",
     "pytest>=8",
     "pytest-cov",
     "pytest-timeout",
@@ -99,8 +96,7 @@ exclude_lines = [
 include = ["netlab_topogen*"]
 
 [tool.setuptools.package-data]
-"netlab_topogen.schemas" = ["netlab_topogen_config.json"]
-"netlab_topogen" = ["py.typed"]
+"netlab_topogen" = ["py.typed", "site_blueprints.yml", "schemas/geography_settings.json"]
 
 # Ruff
 [tool.ruff]
@@ -122,7 +118,6 @@ skip-magic-trailing-comma = false
 # Pyright / Pylance
 [tool.pyright]
 include = ["netlab_topogen"]
-stubPath = "typings"
 typeCheckingMode = "standard"
 pythonVersion = "3.11"
 venvPath = "."

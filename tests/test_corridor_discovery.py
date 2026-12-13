@@ -1,612 +1,203 @@
-"""Functional tests for corridor discovery logic."""
+"""Corridor pairs: nearest metros, then joins, then bypasses of cut corridors.
+
+Each fixture places metros on road nodes unless it says otherwise. Positions
+and road lengths are in kilometres; a road's length is independent of the
+straight line between its ends.
+"""
+
+from pathlib import Path
 
 import networkx as nx
 import pytest
+from shapely.geometry import LineString
 
-from netlab_topogen.config import CorridorsConfig
-from netlab_topogen.corridors import (
-    CorridorPath,
-    add_corridors,
-    extract_corridor_graph,
+from netlab_topogen import _integrated_graph as pipeline
+from netlab_topogen._config import (
+    ClusteringConfig,
+    CorridorsConfig,
+    DataSources,
+    HighwayProcessingConfig,
+    ProjectionConfig,
+    ValidationConfig,
 )
-from netlab_topogen.metro_clusters import MetroCluster
+from netlab_topogen._corridors import _road_distances
+from netlab_topogen._highway_graph import _build_intersection_graph
+from netlab_topogen._metro_clusters import MetroCluster
 
 
-class TestCorridorDiscovery:
-    def test_basic_corridor_discovery(self):
+@pytest.fixture
+def discover(monkeypatch):
+    """Return the corridor paths the pipeline registers for metros and roads."""
+
+    def run(places, roads, **corridor_settings):
+        def point(name):
+            x, y = places.get(name, name)
+            return (x * 1000.0, y * 1000.0)
+
+        metros = [
+            MetroCluster(name, name, name, 1.0, point(name), 1.0) for name in places
+        ]
         graph = nx.Graph()
-
-        # Highway path: A --- B --- C
-        graph.add_edge(
-            (0.0, 0.0),
-            (500.0, 0.0),
-            length_km=500.0,
-            geometry=[(0.0, 0.0), (500.0, 0.0)],
-        )
-        graph.add_edge(
-            (500.0, 0.0),
-            (1000.0, 0.0),
-            length_km=500.0,
-            geometry=[(500.0, 0.0), (1000.0, 0.0)],
-        )
-
-        metros = [
-            MetroCluster("metro1", "metro-a", "Metro A", "001", 100.0, 0.0, 0.0, 25.0),
-            MetroCluster(
-                "metro2", "metro-b", "Metro B", "002", 100.0, 1000.0, 0.0, 25.0
-            ),
-        ]
-
-        # Add metro nodes and anchor edges (metro-to-anchor Euclidean edges)
-        for metro in metros:
-            graph.add_node(
-                metro.node_key,
-                node_type="metro",
-                name=metro.name,
-                name_orig=metro.name_orig,
-                metro_id=metro.metro_id,
-                x=metro.centroid_x,
-                y=metro.centroid_y,
-                radius_km=metro.radius_km,
-            )
-            # Anchor at the same coordinate as metro for this test
-            anchor_point = metro.node_key
-            # Euclidean distance in km (zero in this case)
+        for a, b, length in roads:
             graph.add_edge(
-                metro.node_key,
-                anchor_point,
-                edge_type="metro_anchor",
-                length_km=0.0,
-                geometry=[metro.node_key, anchor_point],
+                point(a),
+                point(b),
+                length=float(length),
+                road_weight=round(length * 1_000_000),
             )
-
-        config = CorridorsConfig()
-        config.k_paths = 1
-        config.k_nearest = 5
-        config.max_edge_km = 2000.0
-        config.max_corridor_distance_km = 2000.0
-
-        add_corridors(graph, metros, config)
-
-        corridor_edges = 0
-        for _u, _v, data in graph.edges(data=True):
-            if "corridor" in data and data["corridor"]:
-                corridor_edges += 1
-                corridor_info = data["corridor"][0]
-                assert "metro_a" in corridor_info
-                assert "metro_b" in corridor_info
-                assert "path_index" in corridor_info
-                assert "distance_km" in corridor_info
-
-        assert corridor_edges == 2
-
-    def test_corridor_discovery_no_path(self):
-        graph = nx.Graph()
-        graph.add_edge(
-            (0.0, 0.0),
-            (100.0, 0.0),
-            length_km=100.0,
-            geometry=[(0.0, 0.0), (100.0, 0.0)],
-        )
-        graph.add_edge(
-            (2000.0, 0.0),
-            (2100.0, 0.0),
-            length_km=100.0,
-            geometry=[(2000.0, 0.0), (2100.0, 0.0)],
-        )  # Disconnected
-
-        metros = [
-            MetroCluster("metro1", "metro-a", "Metro A", "001", 100.0, 0.0, 0.0, 25.0),
-            MetroCluster(
-                "metro2", "metro-b", "Metro B", "002", 100.0, 2000.0, 0.0, 25.0
+        monkeypatch.setattr(pipeline, "load_metro_clusters", lambda **_: metros)
+        monkeypatch.setattr(pipeline, "build_highway_graph", lambda **_: graph)
+        result, _ = pipeline._build_corridor_routes(
+            data_sources=DataSources(
+                *map(Path, ("uac.zip", "roads.zip", "boundary.zip"))
             ),
-        ]
-
-        for metro in metros:
-            graph.add_node(
-                metro.node_key,
-                node_type="metro",
-                name=metro.name,
-                name_orig=metro.name_orig,
-                metro_id=metro.metro_id,
-                x=metro.centroid_x,
-                y=metro.centroid_y,
-                radius_km=metro.radius_km,
-            )
-            anchor_point = metro.node_key
-            graph.add_edge(
-                metro.node_key,
-                anchor_point,
-                edge_type="metro_anchor",
-                length_km=0.0,
-                geometry=[metro.node_key, anchor_point],
-            )
-
-        config = CorridorsConfig()
-        config.k_paths = 1
-        config.k_nearest = 5
-        config.max_edge_km = 3000.0
-        config.max_corridor_distance_km = 3000.0
-
-        with pytest.raises(
-            ValueError, match="No corridors found - corridor discovery failed"
-        ):
-            add_corridors(graph, metros, config)
-
-    def test_corridor_distance_limiting(self):
-        graph = nx.Graph()
-
-        # Very long path: 5000km total
-        for i in range(10):
-            start = (i * 500000.0, 0.0)  # 500km intervals in EPSG:5070 meters
-            end = ((i + 1) * 500000.0, 0.0)
-            graph.add_edge(start, end, length_km=500.0, geometry=[start, end])
-
-        metros = [
-            MetroCluster("metro1", "metro-a", "Metro A", "001", 100.0, 0.0, 0.0, 25.0),
-            MetroCluster(
-                "metro2", "metro-b", "Metro B", "002", 100.0, 5000000.0, 0.0, 25.0
-            ),
-        ]
-
-        for metro in metros:
-            graph.add_node(
-                metro.node_key,
-                node_type="metro",
-                name=metro.name,
-                name_orig=metro.name_orig,
-                metro_id=metro.metro_id,
-                x=metro.centroid_x,
-                y=metro.centroid_y,
-                radius_km=metro.radius_km,
-            )
-            anchor_point = metro.node_key
-            graph.add_edge(
-                metro.node_key,
-                anchor_point,
-                edge_type="metro_anchor",
-                length_km=0.0,
-                geometry=[metro.node_key, anchor_point],
-            )
-
-        config = CorridorsConfig()
-        config.k_paths = 1
-        config.max_corridor_distance_km = 3000.0  # Shorter than actual distance
-
-        with pytest.raises(
-            ValueError, match="No adjacent metro pairs found for corridor discovery"
-        ):
-            add_corridors(graph, metros, config)
-
-    def test_multiple_paths_discovery(self):
-        graph = nx.Graph()
-
-        # Path 1: A --- B --- D
-        graph.add_edge(
-            (0.0, 0.0),
-            (500.0, 100.0),
-            length_km=510.0,
-            geometry=[(0.0, 0.0), (500.0, 100.0)],
+            projection=ProjectionConfig(),
+            clustering=ClusteringConfig(),
+            highway_processing=HighwayProcessingConfig(),
+            corridors=CorridorsConfig(**corridor_settings),
+            validation=ValidationConfig(max_metro_highway_distance=50),
         )
-        graph.add_edge(
-            (500.0, 100.0),
-            (1000.0, 0.0),
-            length_km=510.0,
-            geometry=[(500.0, 100.0), (1000.0, 0.0)],
-        )
+        return result.graph["corridor_paths"]
 
-        # Path 2: A --- C --- D (shorter)
-        graph.add_edge(
-            (0.0, 0.0),
-            (500.0, -100.0),
-            length_km=510.0,
-            geometry=[(0.0, 0.0), (500.0, -100.0)],
-        )
-        graph.add_edge(
-            (500.0, -100.0),
-            (1000.0, 0.0),
-            length_km=510.0,
-            geometry=[(500.0, -100.0), (1000.0, 0.0)],
-        )
-
-        metros = [
-            MetroCluster("metro1", "metro-a", "Metro A", "001", 100.0, 0.0, 0.0, 25.0),
-            MetroCluster(
-                "metro2", "metro-d", "Metro D", "002", 100.0, 1000.0, 0.0, 25.0
-            ),
-        ]
-
-        for metro in metros:
-            graph.add_node(
-                metro.node_key,
-                node_type="metro",
-                name=metro.name,
-                name_orig=metro.name_orig,
-                metro_id=metro.metro_id,
-                x=metro.centroid_x,
-                y=metro.centroid_y,
-                radius_km=metro.radius_km,
-            )
-            anchor_point = metro.node_key
-            graph.add_edge(
-                metro.node_key,
-                anchor_point,
-                edge_type="metro_anchor",
-                length_km=0.0,
-                geometry=[metro.node_key, anchor_point],
-            )
-
-        config = CorridorsConfig()
-        config.k_paths = 2
-        config.k_nearest = 5
-        config.max_edge_km = 2000.0
-        config.max_corridor_distance_km = 2000.0
-
-        add_corridors(graph, metros, config)
-
-        path_indices = set()
-        for _u, _v, data in graph.edges(data=True):
-            if "corridor" in data and data["corridor"]:
-                for corridor_info in data["corridor"]:
-                    path_indices.add(corridor_info["path_index"])
-
-        assert 0 in path_indices
-        assert 1 in path_indices
-
-    def test_corridor_distance_equals_path_length(self):
-        """Corridor distance should equal the shortest path length across highway edges."""
-        # Highway network: A -- B -- C, each edge 100 km
-        # Metro centroids: A at (0, 0), C at (100000, 0) => 100 km straight-line
-        # Shortest path A->C = 200 km (via B)
-        graph = nx.Graph()
-
-        A = (0.0, 0.0)
-        B = (60000.0, 80000.0)  # detour up (arbitrary coords, units in meters)
-        C = (100000.0, 0.0)
-
-        graph.add_edge(A, B, length_km=100.0, geometry=[A, B])
-        graph.add_edge(B, C, length_km=100.0, geometry=[B, C])
-
-        metros = [
-            MetroCluster(
-                "metroA", "metro-a", "Metro A", "001", 100.0, A[0], A[1], 25.0
-            ),
-            MetroCluster(
-                "metroC", "metro-c", "Metro C", "002", 100.0, C[0], C[1], 25.0
-            ),
-        ]
-
-        for metro in metros:
-            graph.add_node(
-                metro.node_key,
-                node_type="metro",
-                name=metro.name,
-                name_orig=metro.name_orig,
-                metro_id=metro.metro_id,
-                x=metro.centroid_x,
-                y=metro.centroid_y,
-                radius_km=metro.radius_km,
-            )
-            # Anchors coincide with metro coordinates in this test
-            anchor_point = metro.node_key
-            graph.add_edge(
-                metro.node_key,
-                anchor_point,
-                edge_type="metro_anchor",
-                length_km=0.0,
-                geometry=[metro.node_key, anchor_point],
-            )
-
-        config = CorridorsConfig()
-        config.k_paths = 1
-        config.k_nearest = 1
-        config.max_edge_km = 1000.0
-        config.max_corridor_distance_km = 1000.0
-
-        add_corridors(graph, metros, config)
-
-        euclidean_km = 100.0  # straight-line between A and C (100km)
-        # Sum of edge lengths along the shortest path (A->B->C)
-        path = nx.shortest_path(graph, A, C, weight="length_km")
-        path_km = sum(
-            graph[path[i]][path[i + 1]]["length_km"] for i in range(len(path) - 1)
-        )
-
-        assert path_km == 200.0
-
-        # Verify corridor tags recorded the path length, not the euclidean distance
-        tagged = 0
-        for _u, _v, data in graph.edges(data=True):
-            if "corridor" in data and data["corridor"]:
-                tagged += 1
-                info = data["corridor"][0]
-                assert info["distance_km"] == path_km
-                assert info["distance_km"] != euclidean_km
-
-        assert tagged == 2
-
-    def test_path_length_filtering_over_euclidean(self):
-        """Filter by path length even when Euclidean separation is below threshold."""
-        graph = nx.Graph()
-
-        # Construct a 2-edge path totaling 1200 km between endpoints 800 km apart
-        A = (0.0, 0.0)
-        B = (400000.0, 300000.0)  # arbitrary detour coordinate (meters)
-        C = (800000.0, 0.0)
-
-        graph.add_edge(A, B, length_km=600.0, geometry=[A, B])
-        graph.add_edge(B, C, length_km=600.0, geometry=[B, C])
-
-        metros = [
-            MetroCluster(
-                "metroA", "metro-a", "Metro A", "001", 100.0, A[0], A[1], 25.0
-            ),
-            MetroCluster(
-                "metroC", "metro-c", "Metro C", "002", 100.0, C[0], C[1], 25.0
-            ),
-        ]
-
-        # Add metro nodes and zero-length anchors at same coords as highway endpoints
-        for metro in metros:
-            graph.add_node(
-                metro.node_key,
-                node_type="metro",
-                name=metro.name,
-                name_orig=metro.name_orig,
-                metro_id=metro.metro_id,
-                x=metro.centroid_x,
-                y=metro.centroid_y,
-                radius_km=metro.radius_km,
-            )
-            anchor_point = metro.node_key
-            graph.add_edge(
-                metro.node_key,
-                anchor_point,
-                edge_type="metro_anchor",
-                length_km=0.0,
-                geometry=[metro.node_key, anchor_point],
-            )
-
-        # Euclidean ~800 km; path = 1200 km
-        config = CorridorsConfig()
-        config.k_paths = 1
-        config.k_nearest = 1
-        config.max_edge_km = 1000.0  # allow adjacency by Euclidean
-        config.max_corridor_distance_km = 1000.0  # but disallow by path length
-
-        with pytest.raises(
-            ValueError, match="No corridors found - corridor discovery failed"
-        ):
-            add_corridors(graph, metros, config)
+    return run
 
 
-class TestCorridorGraphExtraction:
-    def test_basic_corridor_graph_extraction(self):
-        full_graph = nx.Graph()
+def pairs(paths):
+    return {a + b for a, b, _ in paths}
 
-        metro1_coords = (100.0, 200.0)
-        metro2_coords = (200.0, 300.0)
 
-        full_graph.add_node(
-            metro1_coords,
-            node_type="metro",
-            name="metro-a",
-            metro_id="001",
-            x=100.0,
-            y=200.0,
-            radius_km=25.0,
-            name_orig="metro-a",
-        )
-        full_graph.add_node(
-            metro2_coords,
-            node_type="metro",
-            name="metro-b",
-            metro_id="002",
-            x=200.0,
-            y=300.0,
-            radius_km=25.0,
-            name_orig="metro-b",
-        )
+def test_line_is_joined_then_bypassed(discover):
+    places = {"A": (0, 0), "B": (10, 0), "C": (30, 0), "D": (35, 0)}
+    roads = [("A", "B", 10), ("B", "C", 20), ("C", "D", 5)]
+    # Nearest: A-B and C-D. Road order: CD 5, AB 10, BC 20, BD 25, AC 30, AD 35.
+    # BC joins the two parts. Every corridor of the path is then a cut: BD
+    # bypasses BC and CD, AC bypasses AB, and AD finds no cut left.
+    paths = discover(places, roads, k_nearest=1)
+    assert pairs(paths) == {"AB", "CD", "BC", "BD", "AC"}
+    assert {name: path.length for name, path in paths.items()} == {
+        ("A", "B", 0): 10,
+        ("A", "C", 0): 30,
+        ("B", "C", 0): 20,
+        ("B", "D", 0): 25,
+        ("C", "D", 0): 5,
+    }
 
-        full_graph.add_edge(
-            (150.0, 220.0),
-            (180.0, 280.0),
-            length_km=50.0,
-            corridor=[
-                {
-                    "metro_a": "001",
-                    "metro_b": "002",
-                    "path_index": 0,
-                    "distance_km": 141.4,
-                }
-            ],
-            risk_groups=["corridor_risk_metro-a_metro-b"],
-            geometry=[(150.0, 220.0), (180.0, 280.0)],
-        )
 
-        metros = [
-            MetroCluster("001", "metro-a", "Metro A", "001", 100.0, 100.0, 200.0, 25.0),
-            MetroCluster("002", "metro-b", "Metro B", "002", 100.0, 200.0, 300.0, 25.0),
-        ]
+def test_square_closes_into_its_ring(discover):
+    places = {"A": (0, 0), "B": (10, 0), "C": (10, 10), "D": (0, 10)}
+    roads = [("A", "B", 10), ("B", "C", 10), ("C", "D", 10), ("D", "A", 10)]
+    # Each corner has two neighbours at 10 km; the one with the smaller
+    # coordinates wins, giving A-D, A-B and C-D. B-C (10 km by road) comes
+    # before both diagonals (20 km) and leaves no cut corridor.
+    assert pairs(discover(places, roads, k_nearest=1)) == {"AB", "AD", "BC", "CD"}
+    assert pairs(discover(places, roads, k_nearest=2)) == {"AB", "AD", "BC", "CD"}
 
-        # Populate the corridor path registry.
-        path_id = ("001", "002", 0)
-        full_graph.graph["corridor_paths"] = {
-            path_id: CorridorPath(
-                edges=[((150.0, 220.0), (180.0, 280.0))],
-                segment_ids=[],
-                length_km=141.4,
-                geometry=[metro1_coords, metro2_coords],
-            )
-        }
 
-        corridor_graph = extract_corridor_graph(full_graph, metros)
+def test_two_clusters_are_joined_and_bypassed_by_road_distance(discover):
+    places = {
+        "W1": (0, 0),
+        "W2": (10, 0),
+        "W3": (0, 10),
+        "E1": (100, 0),
+        "E2": (110, 0),
+        "E3": (100, 10),
+    }
+    roads = [
+        ("W1", "W2", 10),
+        ("W1", "W3", 12),
+        ("W2", "W3", 15),
+        ("E1", "E2", 10),
+        ("E1", "E3", 10),
+        ("E2", "E3", 15),
+        ("W2", "E1", 200),  # the closest pair across, 90 km apart, by a long road
+        ("W3", "E3", 100),
+    ]
+    # Two nearest give each cluster its triangle. Across, by road: E3-W3 100,
+    # E1-W3 110, E3-W1 112, then longer. The first joins the clusters and the
+    # second bypasses it; W2-E1 stays out at 125 km by its shortest route.
+    paths = discover(places, roads, k_nearest=2)
+    inner = {"W1W2", "W1W3", "W2W3", "E1E2", "E1E3", "E2E3"}
+    assert pairs(paths) == inner | {"E3W3", "E1W3"}
+    # Both corridors across share the one 100 km road.
+    shared = ((0.0, 10000.0), (100000.0, 10000.0))
+    for name, length in [(("E3", "W3", 0), 100), (("E1", "W3", 0), 110)]:
+        assert paths[name].length == length
+        assert shared in paths[name].edges or shared[::-1] in paths[name].edges
 
-        assert len(corridor_graph.nodes) == 2
-        assert metro1_coords in corridor_graph.nodes
-        assert metro2_coords in corridor_graph.nodes
 
-        assert len(corridor_graph.edges) == 1
+def test_equal_road_distances_are_ordered_by_metro_id(discover):
+    hub = (0, 0)
+    places = {"D": (0, -10), "C": (-10, 0), "B": (0, 10), "A": (10, 0)}
+    roads = [(hub, name, 10) for name in places]
+    # Every pair is 20 km apart by road, so the order is AB, AC, AD, BC, BD, CD.
+    # The join takes the first three; B-C and B-D bypass the cuts; C-D finds none.
+    paths = discover(places, roads, max_edge=0)
+    assert pairs(paths) == {"AB", "AC", "AD", "BC", "BD"}
 
-        edge_data = corridor_graph[metro1_coords][metro2_coords][0]
-        assert edge_data["edge_type"] == "corridor"
-        assert edge_data["length_km"] == 141.4
-        assert edge_data["metro_a"] == "001"
-        assert edge_data["metro_b"] == "002"
-        assert "corridor_risk_metro-a_metro-b" in edge_data["risk_groups"]
 
-        # Coordinates are in meters; euclidean distance in km ~ 0.1414
-        assert "euclidean_km" in edge_data
-        expected_euclid_km = ((100.0**2 + 100.0**2) ** 0.5) / 1000.0
-        assert abs(edge_data["euclidean_km"] - expected_euclid_km) < 1e-3
-        assert "detour_ratio" in edge_data
-        # With length_km=141.4 and euclidean_km≈0.1414, detour ratio ≈ 1000
-        assert 900 < edge_data["detour_ratio"] < 1100
+@pytest.mark.parametrize("settings", [{}, {"max_edge": 0}])
+def test_two_metros_get_one_corridor(discover, settings):
+    paths = discover({"A": (0, 0), "B": (10, 0)}, [("A", "B", 10)], **settings)
+    assert {name: path.length for name, path in paths.items()} == {("A", "B", 0): 10}
 
-    def test_corridor_graph_preserves_all_distances(self):
-        full_graph = nx.Graph()
 
-        metro1_coords = (0.0, 0.0)
-        metro2_coords = (100.0, 100.0)
+@pytest.mark.parametrize(
+    ("limits", "expected"),
+    [
+        # All three others are each metro's nearest.
+        ({}, {"AB", "BC", "CD", "AC", "BD", "AD"}),
+        # Straight lines up to 9 km: A-D and B-C. A-B (10 km by road) joins
+        # them and C-D bypasses the cuts, both longer than the limit.
+        ({"max_edge": 9}, {"AD", "BC", "AB", "CD"}),
+        # Roads up to 25 km: all but A-D, the closest pair in a straight line.
+        ({"max_corridor_distance": 25}, {"AB", "BC", "CD", "AC", "BD"}),
+        # Both: only B-C is nearest. A-B and C-D join; A-C and B-D bypass.
+        (
+            {"max_edge": 9, "max_corridor_distance": 25},
+            {"AB", "BC", "CD", "AC", "BD"},
+        ),
+        # Roads up to 15 km leave the chain; the bypasses are 20 km long.
+        ({"max_corridor_distance": 15}, {"AB", "BC", "CD", "AC", "BD"}),
+        # No nearest pair at all.
+        ({"max_edge": 0}, {"AB", "BC", "CD", "AC", "BD"}),
+    ],
+)
+def test_limits_only_exclude_nearest_pairs(discover, limits, expected):
+    # A chain bent so that its ends are 8 km apart but 30 km by road.
+    places = {"A": (0, 0), "B": (0, 10), "C": (8, 10), "D": (8, 0)}
+    roads = [("A", "B", 10), ("B", "C", 10), ("C", "D", 10)]
+    assert pairs(discover(places, roads, k_nearest=3, **limits)) == expected
 
-        full_graph.add_node(
-            metro1_coords,
-            node_type="metro",
-            name="metro1",
-            metro_id="001",
-            name_orig="metro1",
-        )
-        full_graph.add_node(
-            metro2_coords,
-            node_type="metro",
-            name="metro2",
-            metro_id="002",
-            name_orig="metro2",
-        )
 
-        full_graph.add_edge(
-            (10.0, 10.0),
-            (20.0, 20.0),
-            corridor=[
-                {
-                    "metro_a": "001",
-                    "metro_b": "002",
-                    "path_index": 0,
-                    "distance_km": 150.0,
-                }
-            ],  # Longer path
-        )
-        full_graph.add_edge(
-            (30.0, 30.0),
-            (40.0, 40.0),
-            corridor=[
-                {
-                    "metro_a": "001",
-                    "metro_b": "002",
-                    "path_index": 1,
-                    "distance_km": 120.0,
-                }
-            ],  # Shorter path
-        )
+@pytest.mark.parametrize("limit", [5.5, 1])
+def test_limits_do_not_filter_routes(discover, limit):
+    places = {"A": (0, 0), "B": (4, 0)}
+    roads = [("A", (2, 1), 2.5), ((2, 1), "B", 2.5), ("A", (2, 2), 3), ((2, 2), "B", 3)]
+    paths = discover(places, roads, k_paths=2, max_corridor_distance=limit)
+    assert {name: path.length for name, path in paths.items()} == {
+        ("A", "B", 0): 5,
+        ("A", "B", 1): 6,
+    }
 
-        metros = [
-            MetroCluster("001", "metro1", "Metro 1", "001", 100.0, 0.0, 0.0, 25.0),
-            MetroCluster("002", "metro2", "Metro 2", "002", 100.0, 100.0, 100.0, 25.0),
-        ]
 
-        reg = {}
-        pid_long = ("001", "002", 0)
-        pid_short = ("001", "002", 1)
-        reg[pid_long] = CorridorPath(
-            edges=[((10.0, 10.0), (20.0, 20.0))],
-            segment_ids=[],
-            length_km=150.0,
-            geometry=[metro1_coords, metro2_coords],
-        )
-        reg[pid_short] = CorridorPath(
-            edges=[((30.0, 30.0), (40.0, 40.0))],
-            segment_ids=[],
-            length_km=120.0,
-            geometry=[metro1_coords, metro2_coords],
-        )
-        full_graph.graph["corridor_paths"] = reg
+def test_road_distance_is_measured_between_anchors(discover):
+    # B is 30 km from its road node (10, 0). Between anchors the order is
+    # AB 10, BC 15, CD 20, AC 25, BD 35, AD 45: the chain joins, then A-C and
+    # B-D bypass. Counting B's access link would put A-D (45) before B-D (65).
+    places = {"A": (0, 0), "B": (10, 30), "C": (25, 0), "D": (45, 0)}
+    roads = [("A", (10, 0), 10), ((10, 0), "C", 15), ("C", "D", 20)]
+    paths = discover(places, roads, max_edge=0)
+    assert pairs(paths) == {"AB", "BC", "CD", "AC", "BD"}
+    assert paths["A", "B", 0].length == 40
+    assert paths["B", "D", 0].length == 65
 
-        corridor_graph = extract_corridor_graph(full_graph, metros)
 
-        edge_data = corridor_graph[metro1_coords][metro2_coords][0]
-        assert edge_data["length_km"] == 150.0
-        assert corridor_graph[metro1_coords][metro2_coords][1]["length_km"] == 120.0
-
-    def test_corridor_graph_preserves_risk_groups(self):
-        full_graph = nx.Graph()
-
-        metro1_coords = (0.0, 0.0)
-        metro2_coords = (100.0, 100.0)
-
-        full_graph.add_node(
-            metro1_coords,
-            node_type="metro",
-            name="metro1",
-            metro_id="001",
-            name_orig="metro1",
-        )
-        full_graph.add_node(
-            metro2_coords,
-            node_type="metro",
-            name="metro2",
-            metro_id="002",
-            name_orig="metro2",
-        )
-
-        full_graph.add_edge(
-            (10.0, 10.0),
-            (20.0, 20.0),
-            corridor=[
-                {
-                    "metro_a": "001",
-                    "metro_b": "002",
-                    "path_index": 0,
-                    "distance_km": 100.0,
-                }
-            ],
-            risk_groups=["corridor_risk_metro1_metro2", "corridor_risk_metro1_metro3"],
-        )
-        full_graph.add_edge(
-            (30.0, 30.0),
-            (40.0, 40.0),
-            corridor=[
-                {
-                    "metro_a": "001",
-                    "metro_b": "002",
-                    "path_index": 0,
-                    "distance_km": 100.0,
-                }
-            ],
-            risk_groups=["corridor_risk_metro1_metro2", "corridor_risk_metro2_metro4"],
-        )
-
-        metros = [
-            MetroCluster("001", "metro1", "Metro 1", "001", 100.0, 0.0, 0.0, 25.0),
-            MetroCluster("002", "metro2", "Metro 2", "002", 100.0, 100.0, 100.0, 25.0),
-        ]
-
-        pid = ("001", "002", 0)
-        full_graph.graph["corridor_paths"] = {
-            pid: CorridorPath(
-                edges=[((10.0, 10.0), (20.0, 20.0)), ((30.0, 30.0), (40.0, 40.0))],
-                segment_ids=[],
-                length_km=100.0,
-                geometry=[metro1_coords, metro2_coords],
-            )
-        }
-
-        corridor_graph = extract_corridor_graph(full_graph, metros)
-
-        edge_data = corridor_graph[metro1_coords][metro2_coords][0]
-        risk_groups = set(edge_data["risk_groups"])
-        expected_risk_groups = {
-            "corridor_risk_metro1_metro2",
-            "corridor_risk_metro1_metro3",
-            "corridor_risk_metro2_metro4",
-        }
-        assert risk_groups == expected_risk_groups
+def test_road_distance_of_a_divided_road_is_exact():
+    # 100 m and 200 m of one chain are 300,000 mm, although the chain's two
+    # lengths in kilometres add up to 0.30000000000000004.
+    road = LineString([(0, 0), (100, 0), (300, 0)])
+    graph = pipeline._contract_degree2_chains(_build_intersection_graph([road], 10.0))
+    ((_, _, chain),) = graph.edges(data=True)
+    assert chain["length"] > 0.3
+    ends = {"a": (0.0, 0.0), "b": (300.0, 0.0)}
+    assert _road_distances(graph, ends) == {("a", "b"): 300_000}

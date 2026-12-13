@@ -57,7 +57,6 @@ venv/
 ENV/
 env.bak/
 venv.bak/
-ngraph-venv/
 
 # Personal Superset lifecycle overrides
 .superset/config.local.json
@@ -122,7 +121,6 @@ tmp/
 
 # Repo root file ignores
 # Ignore certain file types only at the repository root
-/*.jpg
 /*.yaml
 /*.yml
 /*.json
@@ -132,8 +130,3 @@ tmp/
 
 # Project directories to ignore at the repository root
 /papers/
-/ngraph/
-/scenarios/
-/scenarios_*/
-/scenarios_metrics/
-/scenarios_metrics_*/

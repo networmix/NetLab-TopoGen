@@ -1,0 +1,352 @@
+"""Expand a sized site network into a model of devices and wires."""
+
+from collections.abc import Mapping
+from fractions import Fraction
+from importlib.resources import files
+from typing import cast
+
+from netlab_model import Model, Number, build_model, model_document, read_document
+
+from ._numeric import decimal
+from ._recipe import Step, _same
+from ._sites import _metro_places
+from ._sizing import _KINDS
+from ._split import split_capacity
+
+_Document = dict[str, object]
+_Records = dict[str, _Document]
+_Rates = Number | Mapping[str, Number]
+_Ends = tuple[str, str]
+_Budget = tuple[_Ends, tuple[Fraction, Fraction]]
+_Carrier = str | dict[str, int]
+_DCEnd = tuple[_Document, str, str, str]
+
+
+def _site_record(nodes: _Records, site: str) -> _Document:
+    *ancestors, name = site.split("/")
+    for ancestor in ancestors:
+        nodes = cast(_Records, nodes.setdefault(ancestor, {}).setdefault("nodes", {}))
+    return nodes.setdefault(name, {})
+
+
+def _site_designs(model: Model, pop: str, at: list[str] | None) -> dict[str, str]:
+    metros = set(_metro_places(model)) if at is not None else set()
+    for name in at or ():
+        if name not in metros:
+            raise ValueError(f"at names a place that is not a metro: {name!r}")
+    selected = set(at or ())
+
+    nodes = model.nodes
+    rows = range(len(nodes))
+    designs = {}
+    for site, role, leaf, location in zip(
+        nodes.addresses,
+        nodes.effective("attrs.role").value.decode(rows),
+        nodes.column("is_leaf").decode(rows),
+        nodes.effective("location").value.decode(rows),
+        strict=True,
+    ):
+        if role not in ("pop", "dc"):
+            continue
+        if not leaf:
+            raise ValueError(f"site {site!r} already holds devices")
+        place = location if isinstance(location, str) else ""
+        if role == "pop" and at is not None:
+            while place and place not in metros:
+                place = place.rpartition("/")[0]
+        designs[site] = (
+            "dc_region"
+            if role == "dc"
+            else pop
+            if at is None or place in selected
+            else "single_router"
+        )
+    return designs
+
+
+def _with_library(document: _Document) -> _Document:
+    resource = files("netlab_topogen").joinpath("site_blueprints.yml")
+    packaged = cast(
+        dict[str, _Records],
+        read_document(resource.read_bytes(), name=str(resource)).data(),
+    )
+    combined = {}
+    for section, definitions in packaged.items():
+        current = cast(_Records, document.get(section, {}))
+        for name, definition in definitions.items():
+            if name in current and not _same(
+                current[name], definition, mapping_order=False
+            ):
+                raise ValueError(
+                    f"{section} definition {name!r} conflicts with the site library"
+                )
+        combined[section] = {**definitions, **current}
+    return {**document, **combined}
+
+
+def _edge_devices(model: Model, designs: Mapping[str, str]) -> dict[str, list[str]]:
+    devices: dict[str, list[str]] = {site: [] for site in designs}
+    nodes = model.nodes
+    rows = range(len(nodes))
+    for node, leaf, edge in zip(
+        nodes.addresses,
+        nodes.column("is_leaf").decode(rows),
+        nodes.effective("attrs.edge").value.decode(rows),
+        strict=True,
+    ):
+        if leaf and edge is True:
+            parent = node
+            while parent := parent.rpartition("/")[0]:
+                if parent in devices:
+                    devices[parent].append(node)
+                    break
+    return devices
+
+
+def _literal_address(operand: object) -> str | None:
+    if isinstance(operand, list) and len(operand) == 1:
+        operand = operand[0]
+    elif isinstance(operand, dict) and operand.keys() == {"nodes"}:
+        operand = operand["nodes"]
+    return operand if isinstance(operand, str) else None
+
+
+def _dc_demand_ends(
+    document: _Document, model: Model, dc_sites: set[str]
+) -> list[_DCEnd]:
+    edits = []
+    table = model.demands
+    for end in ("source", "destination"):
+        relation = table.relation(end)
+        for row, name in enumerate(table.addresses):
+            targets = model.nodes.address(relation.targets_at(row))
+            site = next((target for target in targets if target in dc_sites), None)
+            if site is None:
+                continue
+            message = (
+                f"demand {name!r}: {end} selects DC site {site!r}. "
+                f"Write the DC device's address {site + '/dc/dc'!r}."
+            )
+
+            # Only edit an operand declared on this demand itself, not an
+            # operand in a template or shared by expanded demand instances.
+            path = tuple(key for part in name.split("/") for key in ("demands", part))
+            place = int(relation.places[row])
+            marks = relation.pool[place] if place >= 0 else ()
+            if (
+                len(targets) != 1
+                or len(marks) != 1
+                or model.place(marks[0]).key_path != (*path, end)
+            ):
+                raise ValueError(message)
+
+            record = document
+            for key in path:
+                record = cast(_Document, record[key])
+            address = _literal_address(record[end])
+            if address is None or address not in (site, f"/{site}"):
+                raise ValueError(message)
+            edits.append((record, end, site, address))
+    return edits
+
+
+def _retarget_demands(ends: list[_DCEnd], devices: Mapping[str, list[str]]) -> None:
+    for record, end, site, address in ends:
+        (device,) = devices[site]
+        if address.startswith("/"):
+            device = "/" + device
+        form = record[end]
+        if isinstance(form, list):
+            record[end] = [device]
+        elif isinstance(form, dict):
+            record[end] = {"nodes": device}
+        else:
+            record[end] = device
+
+
+def _rates(capacity: _Rates, ends: _Ends) -> tuple[Fraction, Fraction]:
+    if isinstance(capacity, Mapping):
+        a, b = ends
+        return decimal(capacity[a]), decimal(capacity[b])
+    rate = decimal(capacity)
+    return rate, rate
+
+
+def _wire_link(
+    name: str,
+    record: _Document,
+    ends: _Ends,
+    capacity: _Rates,
+    kind: str,
+    devices: Mapping[str, list[str]],
+    via: _Carrier | None = None,
+) -> _Document:
+    left, right = (devices[site] for site in ends)
+    count = max(len(left), len(right))
+    few = min(len(left), len(right))
+    if not few:
+        site = ends[0] if not left else ends[1]
+        raise ValueError(f"link {name!r}: site {site!r} has no edge devices")
+    if count % few:
+        raise ValueError(
+            f"link {name!r}: {len(left)} and {len(right)} edge devices cannot be paired"
+        )
+    width = max(2, len(str(count)))
+    names = [f"w{i:0{width}d}" for i in range(1, count + 1)]
+    try:
+        forward, reverse = (
+            split_capacity(budget, names) for budget in _rates(capacity, ends)
+        )
+    except ValueError as exc:
+        raise ValueError(f"link {name!r}: {exc}") from exc
+
+    wires = {}
+    for i, wire in enumerate(names):
+        a, b = left[i % len(left)], right[i % len(right)]
+        wires[wire] = {
+            "ends": [f"/{a}", f"/{b}"],
+            "capacity": {a: forward[wire], b: reverse[wire]}
+            if isinstance(capacity, Mapping)
+            else forward[wire],
+            "attrs": {"kind": kind},
+        }
+        if via is not None:
+            wires[wire]["via"] = via
+    return {
+        **{
+            key: value
+            for key, value in record.items()
+            if key not in ("capacity", "via")
+        },
+        "links": wires,
+    }
+
+
+def _plain_links(
+    model: Model, links: _Records, designs: Mapping[str, str]
+) -> dict[str, tuple[_Ends, str, _Rates, _Carrier | None]]:
+    found = {}
+    table = model.links
+    cols = ("attrs.kind", "end_a", "end_b", "capacity", "forwards", "held_by")
+    carriers = table.relation("via")
+    for row, (name, kind, a, b, capacity, forwards, holder) in enumerate(
+        zip(
+            table.addresses,
+            *(table.effective(col).value.decode(range(len(table))) for col in cols),
+            strict=True,
+        )
+    ):
+        if kind not in _KINDS and not (a in designs and b in designs):
+            continue
+        if (
+            name not in links
+            or name in found
+            or "[" in name
+            or not forwards
+            or holder != -1
+        ):
+            raise ValueError(
+                f"link {name!r}: wiring requires one plain named site link"
+            )
+        if (
+            not isinstance(kind, str)
+            or kind not in _KINDS
+            or a not in designs
+            or b not in designs
+        ):
+            raise ValueError(
+                f"link {name!r}: expected a site link with two site endpoints"
+            )
+        via: _Carrier | None = None
+        if len(named := carriers.targets_at(row)):
+            via = "/" + model.physical.addresses[int(named[0])]
+        elif circuits := table.circuit_carriers(row):
+            via = {
+                "/" + model.physical.addresses[circuit.named]: circuit.count
+                for circuit in circuits
+            }
+        found[name] = ((cast(str, a), cast(str, b)), kind, cast(_Rates, capacity), via)
+    return found
+
+
+def _wire(
+    model: Model,
+    /,
+    *,
+    pop: str = "single_router",
+    at: list[str] | None = None,
+) -> Model:
+    if not isinstance(pop, str) or not pop:
+        raise ValueError("pop must be a nonempty blueprint name")
+    if at is not None and (
+        not isinstance(at, list) or not all(isinstance(name, str) for name in at)
+    ):
+        raise ValueError("at must be a list of metro names")
+    designs = _site_designs(model, pop, at)
+    dc_sites = {site for site, design in designs.items() if design == "dc_region"}
+    document = cast(_Document, model_document(model))
+    demand_ends = _dc_demand_ends(document, model, dc_sites) if dc_sites else []
+    combined = _with_library(document)
+    blueprints = cast(_Records, combined["blueprints"])
+    if pop not in blueprints or pop == "dc_region":
+        raise ValueError(f"unknown PoP blueprint {pop!r}")
+    if not designs:
+        return model
+    document = combined
+
+    network = cast(_Document, document["network"])
+    nodes = cast(_Records, network["nodes"])
+    links = cast(_Records, network.get("links", {}))
+    site_links = _plain_links(model, links, designs)
+    for site, design in designs.items():
+        _site_record(nodes, site)["blueprint"] = design
+
+    # The skeleton expands device addresses before either site links or
+    # site-level demand endpoints can be written against those devices.
+    sections = ("units", "vars", "physical", "components", "blueprints")
+    skeleton = {
+        **{key: document[key] for key in sections if key in document},
+        "network": {"nodes": nodes},
+    }
+    # The inventory contains no sites' external links or demands yet. Keep
+    # the rules for the tables that are present so node marks are resolved.
+    rules = cast(list[_Document], document.get("rules", []))
+    if inventory_rules := [
+        rule for rule in rules if rule.keys() & {"nodes", "physical", "components"}
+    ]:
+        skeleton["rules"] = inventory_rules
+    devices = _edge_devices(build_model(skeleton), designs)
+    _retarget_demands(demand_ends, devices)
+
+    budgets: dict[str, _Budget] = {}
+    for name, (ends, kind, budget, via) in site_links.items():
+        links[name] = _wire_link(name, links[name], ends, budget, kind, devices, via)
+        budgets[name] = (ends, _rates(budget, ends))
+
+    wired = build_model(document)
+    if budgets:
+        _check_budgets(wired, budgets)
+    return wired
+
+
+def _check_budgets(model: Model, budgets: Mapping[str, _Budget]) -> None:
+    table = model.links
+    rows = table.rows(tuple(budgets))
+    column = table.effective("capacity").value
+    for name, amount in zip(table.address(rows), column.decode(rows), strict=True):
+        ends, budgets_by_end = budgets[name]
+        for end, actual, budget in zip(
+            ends, _rates(cast(_Rates, amount), ends), budgets_by_end, strict=True
+        ):
+            if actual != budget:
+                raise ValueError(
+                    f"link {name!r}: wires from {end!r} total {actual}, "
+                    f"not budget {budget}"
+                )
+
+
+wiring = Step(
+    _wire,
+    reads=("network.nodes",),
+    writes=("network.nodes", "network.links", "components", "blueprints", "demands"),
+)

@@ -1,0 +1,530 @@
+"""Verify platforms and per-end optic inventory through model recipes."""
+
+from collections import Counter
+from copy import deepcopy
+from pathlib import Path
+
+import pytest
+from netlab_model import build_model, model_cost, model_document
+
+from netlab_topogen import equipment, run, wiring
+from tests.netlab_topogen.five_metros import BUILT_METROS, five_metro_sites
+from tests.netlab_topogen.test_site_blueprints import CLOS, CUSTOM, DRAGONFLY, SINGLE
+
+_COMPONENTS = {
+    "Chassis": {"capex": 100, "power": 10, "power_max": 12},
+    "Short": {"attrs.capacity": 800, "capex": 5, "power": 2, "power_max": 3},
+    "Wide": {"attrs.capacity": 1600, "capex": 7, "power": 3, "power_max": 4},
+}
+_PLATFORMS = {"core": "Chassis"}
+_OPTICS = {"core->core": "Short"}
+_STEPS = {"wiring": wiring, "equipment": equipment}
+
+
+def _wire(capacity, *, pop=SINGLE):
+    sized = {
+        "components": deepcopy(_COMPONENTS),
+        "network": {
+            "nodes": {name: {"attrs.role": "pop"} for name in ("A", "B")},
+            "links": {
+                "ab": {
+                    "ends": ["A", "B"],
+                    "capacity": capacity,
+                    "attrs.kind": "inter_metro_corridor",
+                }
+            },
+        },
+        "blueprints": {
+            "pair": {
+                "nodes": {"r": {"count": 2, "attrs": {"edge": True, "role": "core"}}}
+            }
+        },
+    }
+    wired, _ = run([{"wiring": {"pop": pop}}], start=build_model(sized), steps=_STEPS)
+    return model_document(wired)
+
+
+def _equip(document, **params):
+    return run([{"equipment": params}], start=build_model(document), steps=_STEPS)[0]
+
+
+def _inventory(model):
+    cost = model_cost(model)
+    uses = [*cost.installed, *cost.apart]
+    inventory = {
+        (
+            model.links.identity(use.link) if use.link is not None else None,
+            model.nodes.addresses[use.node],
+        ): (model.components.addresses[use.component], use.count)
+        for use in uses
+    }
+    assert len(inventory) == len(uses)
+    return inventory
+
+
+def _set_device_roles(document, peer):
+    del document["blueprints"][SINGLE]["nodes"]["core"]["attrs"]["role"]
+    document["rules"] = [
+        {"nodes": "/A/core", "set": {"attrs.role": "core"}},
+        {"nodes": "/B/core", "set": {"attrs.role": peer}},
+    ]
+
+
+def test_exact_fit_uses_two_optics_at_each_end():
+    actual = _equip(_wire(1600), platforms=_PLATFORMS, optics=_OPTICS)
+    assert _inventory(actual) == {
+        (None, "A/core"): ("Chassis", 1),
+        (None, "B/core"): ("Chassis", 1),
+        ("ab/w01 (A/core, B/core)", "A/core"): ("Short", 2),
+        ("ab/w01 (A/core, B/core)", "B/core"): ("Short", 2),
+    }
+
+
+def test_one_above_exact_fit_uses_three_optics_at_each_end():
+    actual = _equip(_wire(1601), optics=_OPTICS)
+    assert _inventory(actual) == {
+        ("ab/w01 (A/core, B/core)", "A/core"): ("Short", 3),
+        ("ab/w01 (A/core, B/core)", "B/core"): ("Short", 3),
+    }
+
+
+def test_each_split_wire_uses_its_own_capacity():
+    actual = _equip(_wire(1601, pop="pair"), optics=_OPTICS)
+    assert _inventory(actual) == {
+        ("ab/w01 (A/r[1], B/r[1])", "A/r[1]"): ("Short", 2),
+        ("ab/w01 (A/r[1], B/r[1])", "B/r[1]"): ("Short", 2),
+        ("ab/w02 (A/r[2], B/r[2])", "A/r[2]"): ("Short", 1),
+        ("ab/w02 (A/r[2], B/r[2])", "B/r[2]"): ("Short", 1),
+    }
+
+
+def test_zero_wire_has_no_optics_and_its_positive_peer_has_one_at_each_end():
+    document = _wire({"A": 0, "B": 1}, pop="pair")
+    actual = _equip(document, platforms=_PLATFORMS, optics=_OPTICS)
+    assert _inventory(actual) == {
+        (None, "A/r[1]"): ("Chassis", 1),
+        (None, "A/r[2]"): ("Chassis", 1),
+        (None, "B/r[1]"): ("Chassis", 1),
+        (None, "B/r[2]"): ("Chassis", 1),
+        ("ab/w01 (A/r[1], B/r[1])", "A/r[1]"): ("Short", 1),
+        ("ab/w01 (A/r[1], B/r[1])", "B/r[1]"): ("Short", 1),
+    }
+    cost = model_cost(actual)
+    assert (cost.capex, cost.power, cost.power_max) == (410, 44, 54)
+    assert model_document(actual)["network"] == document["network"]
+
+
+@pytest.mark.parametrize("source", ["platform_default", "explicit_end"])
+@pytest.mark.parametrize("optics", [None, _OPTICS])
+def test_refuses_optics_that_would_equip_a_zero_wire(source, optics):
+    document = _wire(1, pop="pair")
+    if source == "platform_default":
+        document["rules"] = [
+            {
+                "nodes": "/B/r[2]",
+                "set": {"hardware": {"component": "Chassis", "default_optic": "Short"}},
+            }
+        ]
+    else:
+        wire = document["network"]["links"]["ab"]["links"]["w02"]
+        wire["hardware"] = {"/B/r[2]": {"component": "Short"}}
+    original = deepcopy(document)
+    with pytest.raises(ValueError) as error:
+        _equip(document, platforms=_PLATFORMS if optics else None, optics=optics)
+    assert str(error.value) == (
+        "wire 'ab/w02 (A/r[2], B/r[2])': zero capacity conflicts with "
+        "optic hardware at 'B/r[2]'"
+    )
+    assert document == original
+
+
+def test_zero_wire_refuses_default_activated_by_the_new_platform():
+    document = _wire(1, pop="pair")
+    document["rules"] = [
+        {"nodes": "/B/r[1]", "set": {"hardware.component": "Chassis"}},
+        {
+            "nodes": "/B/r",
+            "match": {"hardware.component": "Chassis"},
+            "set": {"hardware.default_optic": "Short"},
+        },
+    ]
+    assert _inventory(_equip(document, optics=_OPTICS)) == {
+        (None, "B/r[1]"): ("Chassis", 1),
+        ("ab/w01 (A/r[1], B/r[1])", "A/r[1]"): ("Short", 1),
+        ("ab/w01 (A/r[1], B/r[1])", "B/r[1]"): ("Short", 1),
+    }
+    with pytest.raises(ValueError) as error:
+        _equip(document, platforms=_PLATFORMS, optics=_OPTICS)
+    assert str(error.value) == (
+        "wire 'ab/w02 (A/r[2], B/r[2])': zero capacity conflicts with "
+        "optic hardware at 'B/r[2]'"
+    )
+
+
+def test_zero_wire_ignores_default_without_an_installed_platform():
+    document = _wire(1, pop="pair")
+    document["rules"] = [
+        {"nodes": "/B/r[2]", "set": {"hardware.default_optic": "Short"}}
+    ]
+    result = _equip(document, optics=_OPTICS)
+    assert _inventory(result) == {
+        ("ab/w01 (A/r[1], B/r[1])", "A/r[1]"): ("Short", 1),
+        ("ab/w01 (A/r[1], B/r[1])", "B/r[1]"): ("Short", 1),
+    }
+    cost = model_cost(result)
+    assert (cost.capex, cost.power, cost.power_max) == (0, 0, 0)
+
+
+@pytest.mark.parametrize(
+    ("rates", "expected"),
+    [
+        (
+            (0, 800),
+            {
+                ("ab/w (A/r[2], B/r[1])", "A/r[2]"): ("Short", 1),
+                ("ab/w (A/r[2], B/r[1])", "B/r[1]"): ("Short", 1),
+            },
+        ),
+        (
+            (800, 1601),
+            {
+                ("ab/w (A/r[1], B/r[1])", "A/r[1]"): ("Short", 1),
+                ("ab/w (A/r[1], B/r[1])", "B/r[1]"): ("Short", 1),
+                ("ab/w (A/r[2], B/r[1])", "A/r[2]"): ("Short", 3),
+                ("ab/w (A/r[2], B/r[1])", "B/r[1]"): ("Short", 3),
+            },
+        ),
+    ],
+)
+def test_concrete_wires_sharing_an_address_and_an_end_keep_their_own_optics(
+    rates, expected
+):
+    document = _wire(12, pop="pair")
+    document["network"]["links"]["ab"]["links"] = {
+        "w": {"ends": ["/A/r", "/B/r[1]"], "attrs.kind": "inter_metro_corridor"}
+    }
+    document["rules"] = [
+        {
+            "links": "/ab/w",
+            "match": {"ends": [f"/A/r[{i}]", "/B/r[1]"]},
+            "set": {"capacity": capacity},
+        }
+        for i, capacity in enumerate(rates, 1)
+    ]
+    assert _inventory(_equip(document, optics=_OPTICS)) == expected
+
+
+@pytest.mark.parametrize("ends", [("A", "B"), ("B", "A")])
+def test_full_duplex_uses_the_larger_direction_and_the_local_roles_optic(ends):
+    document = _wire({"A": 800, "B": 1601})
+    wire = document["network"]["links"]["ab"]["links"]["w01"]
+    wire["ends"] = [f"/{end}/core" for end in ends]
+    _set_device_roles(document, "peer")
+    document["rules"] += [
+        {"components": "Wide", "set": {"attrs.capacity": 1600}},
+        {
+            "links": "/ab/w01",
+            "set": {
+                "attrs.kind": "inter_metro_corridor",
+                "capacity": wire.pop("capacity"),
+            },
+        },
+    ]
+    del document["components"]["Wide"]["attrs"]
+    wire.pop("attrs")
+    del document["network"]["links"]["ab"]["attrs"]["kind"]
+    document = model_document(run([], steps=_STEPS, start=build_model(document))[0])
+    actual = _equip(
+        document,
+        platforms={"peer": "Chassis", "pop": "Chassis"},
+        optics={"core->peer": "Short", "peer->core": "Wide"},
+    )
+    wire_id = "ab/w01 (A/core, B/core)"
+    assert _inventory(actual) == {
+        (None, "B/core"): ("Chassis", 1),
+        (wire_id, "A/core"): ("Short", 3),
+        (wire_id, "B/core"): ("Wide", 2),
+    }
+    equipped = model_document(actual)
+    assert equipped["rules"][:4] == document["rules"]
+    assert {k: v for k, v in equipped.items() if k != "rules"} == {
+        k: v for k, v in document.items() if k != "rules"
+    }
+
+
+def test_count_is_not_rounded_through_a_float():
+    document = _wire(2**53 + 1)
+    document["components"]["Short"]["attrs"]["capacity"] = 1
+    actual = _equip(document, optics=_OPTICS)
+    assert _inventory(actual) == {
+        ("ab/w01 (A/core, B/core)", "A/core"): ("Short", 9007199254740993),
+        ("ab/w01 (A/core, B/core)", "B/core"): ("Short", 9007199254740993),
+    }
+
+
+@pytest.mark.parametrize(("size", "needed"), [(0.3, 10), (0.29999999999999993, 11)])
+def test_optic_fit_uses_the_written_decimal_capacity(size, needed):
+    document = _wire(3)
+    document["components"]["Short"]["attrs"]["capacity"] = size
+    actual = _equip(document, optics=_OPTICS)
+    # 3 / (3/10) is exactly 10; any smaller optic needs another module.
+    assert _inventory(actual) == {
+        ("ab/w01 (A/core, B/core)", "A/core"): ("Short", needed),
+        ("ab/w01 (A/core, B/core)", "B/core"): ("Short", needed),
+    }
+
+
+@pytest.mark.parametrize("by", ["wire", "default"])
+def test_zero_wire_reads_optics_without_cost_facts(by):
+    document = _wire(0)
+    document["components"]["Chassis"] = {}
+    document["components"]["Short"] = {"attrs.capacity": 800}
+    if by == "wire":
+        document["rules"] = [
+            {
+                "links": "ab/w01",
+                "set": {"hardware": {"/A/core": {"component": "Short"}}},
+            },
+        ]
+    else:
+        document["rules"] = [
+            {
+                "nodes": "A/core",
+                "set": {"hardware": {"component": "Chassis", "default_optic": "Short"}},
+            },
+        ]
+    with pytest.raises(
+        ValueError, match=r"zero capacity conflicts with optic hardware at 'A/core'"
+    ):
+        _equip(document)
+
+
+def test_unassigned_devices_and_non_site_links_are_unchanged():
+    document = _wire(1600)
+    document["network"]["nodes"]["service"] = {}
+    links = document["network"]["links"]
+    links["other"] = {"ends": ["/A/core", "/service"], "capacity": 1601}
+    assert model_document(_equip(document)) == document
+    assert model_document(_equip(document, platforms={"absent": "Chassis"})) == document
+    assert _inventory(_equip(document, platforms=_PLATFORMS, optics=_OPTICS)) == {
+        (None, "A/core"): ("Chassis", 1),
+        (None, "B/core"): ("Chassis", 1),
+        ("ab/w01 (A/core, B/core)", "A/core"): ("Short", 2),
+        ("ab/w01 (A/core, B/core)", "B/core"): ("Short", 2),
+    }
+
+
+def test_fabric_inventory_is_not_rewritten():
+    document = _wire(3200, pop=CLOS)
+
+    def fabric_ends(model):
+        return {
+            (model.links.identity(use.link), model.nodes.addresses[use.node]): (
+                model.components.addresses[use.component],
+                use.count,
+            )
+            for use in model_cost(model).apart
+            if not model.links.addresses[use.link].startswith("ab/")
+        }
+
+    fabric = fabric_ends(build_model(document))
+    assert len(fabric) == 256
+    actual = _equip(
+        document,
+        optics=dict.fromkeys(("leaf->leaf", "leaf->spine", "spine->leaf"), "Short"),
+    )
+    external = {
+        (f"ab/w{i:02d} (A/leaf[{i}], B/leaf[{i}])", f"{site}/leaf[{i}]"): ("Short", 1)
+        for i in range(1, 17)
+        for site in ("A", "B")
+    }
+    assert fabric_ends(actual) == fabric
+    assert {
+        key: value
+        for key, value in _inventory(actual).items()
+        if key[0].startswith("ab/")
+    } == external
+
+
+@pytest.mark.parametrize("size", [None, 0, -800, True, "800"])
+def test_invalid_optic_size_names_the_wire_component_and_end(size):
+    document = _wire(1600)
+    assert _inventory(_equip(document, optics=_OPTICS))[
+        "ab/w01 (A/core, B/core)", "A/core"
+    ] == (
+        "Short",
+        2,
+    )
+    component = document["components"]["Short"]
+    if size is None:
+        component.pop("attrs")
+    else:
+        component["attrs"]["capacity"] = size
+    original = deepcopy(document)
+    with pytest.raises(ValueError) as error:
+        _equip(document, optics=_OPTICS)
+    assert str(error.value) == (
+        "wire 'ab/w01': optic 'Short' at 'A/core' needs a finite positive attrs.capacity"
+    )
+    assert error.value.__notes__ == ["recipe[0]['equipment']"]
+    assert document == original
+
+
+def test_a_reverse_optic_is_not_an_assignment():
+    document = _wire(1600)
+    _set_device_roles(document, "peer")
+    with pytest.raises(ValueError) as error:
+        _equip(document, optics={"core->peer": "Short"})
+    assert (
+        str(error.value)
+        == "wire 'ab/w01': no optic mapping for 'peer->core' at 'B/core'"
+    )
+    assert _inventory(
+        _equip(document, optics={"core->peer": "Short", "peer->core": "Short"})
+    ) == {
+        ("ab/w01 (A/core, B/core)", "A/core"): ("Short", 2),
+        ("ab/w01 (A/core, B/core)", "B/core"): ("Short", 2),
+    }
+
+
+def test_a_positive_wire_refuses_an_end_without_a_role():
+    document = _wire(1600)
+    assert _inventory(_equip(document, optics=_OPTICS))[
+        "ab/w01 (A/core, B/core)", "B/core"
+    ] == (
+        "Short",
+        2,
+    )
+    _set_device_roles(document, "")
+    with pytest.raises(ValueError) as error:
+        _equip(document, optics=_OPTICS)
+    assert str(error.value) == "wire 'ab/w01': device 'B/core' has no role"
+
+
+def test_unknown_components_are_refused_together():
+    document = _wire(1600)
+    assert (None, "A/core") in _inventory(_equip(document, platforms=_PLATFORMS))
+    with pytest.raises(ValueError) as error:
+        _equip(document, platforms={"core": "Absent"}, optics={"core->core": "Missing"})
+    assert str(error.value) == "unknown components: ['Absent', 'Missing']"
+
+
+@pytest.mark.parametrize(
+    ("params", "message"),
+    [
+        (
+            {"platforms": {"core": ""}},
+            "platforms must map nonempty names to component names",
+        ),
+        ({"optics": ["Short"]}, "optics must map nonempty names to component names"),
+        (
+            {"optics": {"core": "Short"}},
+            "Expected optic endpoint mapping 'role->role', got 'core'",
+        ),
+    ],
+)
+def test_invalid_assignment_syntax_is_refused(params, message):
+    document = _wire(1600)
+    assert (None, "A/core") in _inventory(_equip(document, platforms=_PLATFORMS))
+    with pytest.raises(ValueError) as error:
+        _equip(document, **params)
+    assert str(error.value) == message
+
+
+@pytest.fixture(scope="module")
+def sized_study():
+    sited, _ = five_metro_sites()
+    document = model_document(sited)
+    document["components"] = {
+        "CoreRouter": {"capex": 650000, "power": 22000, "power_max": 29000},
+        "LeafRouter": {"capex": 85000, "power": 2000, "power_max": 3000},
+        "SpineRouter": {"capex": 55000, "power": 2000, "power_max": 3000},
+        "800G-ZR+": {
+            "attrs.capacity": 800,
+            "capex": 15000,
+            "power": 29,
+            "power_max": 30,
+        },
+    }
+    return build_model(document)
+
+
+# Each tuple is a bill: independent component counts times catalogue prices.
+# A singleton intra link needs 4 optics per end, other singleton links need 5.
+# Expanded site wires need 1 per end. The six DC–PoP links have one DC end
+# with no platform, so those optics are reported apart.
+@pytest.mark.parametrize(
+    ("design", "totals", "installed", "apart"),
+    [
+        (SINGLE, (9950000, 226670, 296900), {"CoreRouter": 10, "800G-ZR+": 230}, 30),
+        (
+            CLOS,
+            (31052000, 391380, 545432),
+            {
+                "CoreRouter": 4,
+                "LeafRouter": 96,
+                "SpineRouter": 24,
+                "800G-DR4": 1536,
+                "1600G-2xDR4": 768,
+                "800G-ZR+": 676,
+            },
+            96,
+        ),
+        (
+            DRAGONFLY,
+            (27962000, 373468, 529352),
+            {"CoreRouter": 4, "LeafRouter": 126, "800G-DR4": 504, "800G-ZR+": 876},
+            126,
+        ),
+        (
+            CUSTOM,
+            (24932000, 321108, 448472),
+            {"CoreRouter": 4, "LeafRouter": 96, "800G-DR4": 1344, "800G-ZR+": 676},
+            96,
+        ),
+    ],
+)
+def test_small_study_bill_for_each_design(
+    sized_study, design, totals, installed, apart
+):
+    platforms = {"core": "CoreRouter", "leaf": "LeafRouter", "spine": "SpineRouter"}
+    optics = dict.fromkeys(
+        (
+            "core->core",
+            "core->dc",
+            "dc->core",
+            "core->leaf",
+            "leaf->core",
+            "leaf->leaf",
+            "leaf->dc",
+            "dc->leaf",
+        ),
+        "800G-ZR+",
+    )
+    model, _ = run(
+        [
+            {"wiring": {"pop": design, "at": list(BUILT_METROS)}},
+            {"equipment": {"platforms": platforms, "optics": optics}},
+        ],
+        start=sized_study,
+        steps=_STEPS,
+    )
+    cost = model_cost(model)
+    assert (cost.capex, cost.power, cost.power_max) == totals
+    counts = Counter()
+    for use in cost.installed:
+        counts[model.components.addresses[use.component]] += use.count
+    assert counts == installed
+    assert sum(use.count for use in cost.apart) == apart
+    assert {model.components.addresses[use.component] for use in cost.apart} == {
+        "800G-ZR+"
+    }
+
+
+def test_readme_equipment_example():
+    readme = (Path(__file__).resolve().parents[2] / "README.md").read_text(
+        encoding="utf-8"
+    )
+    example = readme.split("### Equip a wired network", 1)[1]
+    source = example.split("```python\n", 1)[1].split("```", 1)[0]
+    exec(compile(source, "README.md#equip-a-wired-network", "exec"), {})

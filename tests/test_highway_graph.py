@@ -11,8 +11,8 @@ import numpy as np
 import pytest
 from shapely.geometry import LineString
 
-from netlab_topogen.config import HighwayProcessingConfig, ValidationConfig
-from netlab_topogen.highway_graph import (
+from netlab_topogen._config import HighwayProcessingConfig, ValidationConfig
+from netlab_topogen._highway_graph import (
     _build_intersection_graph,
     _filter_highway_classes,
     _fix_geometries,
@@ -34,11 +34,13 @@ class TestGridSnapApproach:
 
         assert len(edges) >= 3
 
-        for start, end, length in edges:
+        for start, end, length, millimeters in edges:
             assert isinstance(start, tuple)
             assert isinstance(end, tuple)
             assert isinstance(length, float)
             assert length > 0
+            assert type(millimeters) is int
+            assert millimeters == 100_000
 
     def test_grid_snapping_precision(self):
         lines = [
@@ -52,7 +54,7 @@ class TestGridSnapApproach:
 
         edges = list(_iter_snapped_edges(lines, snap_m=10.0))
 
-        for start, end, _ in edges:
+        for start, end, *_ in edges:
             assert start[0] % 10.0 == 0.0
             assert start[1] % 10.0 == 0.0
             assert end[0] % 10.0 == 0.0
@@ -75,23 +77,23 @@ class TestGridSnapApproach:
             LineString([(100.0, 0.0), (100.0, 100.0)]),  # Vertical branch
         ]
 
-        G = _build_intersection_graph(lines, snap_precision_m=10.0)
+        G = _build_intersection_graph(lines, snap_precision=10.0)
 
         assert isinstance(G, nx.Graph)
         assert len(G.nodes) > 0
         assert len(G.edges) > 0
 
         for _, _, data in G.edges(data=True):
-            assert "length_km" in data
-            assert data["length_km"] > 0
-            assert not np.isnan(data["length_km"])
+            assert "length" in data
+            assert data["length"] > 0
+            assert not np.isnan(data["length"])
 
         # Node at (100, 0) should have degree 3 (junction)
         junction_node = (100.0, 0.0)
         assert G.degree[junction_node] == 3
 
     def test_segment_length_calculation_horizontal_vertical(self):
-        """Segments should have accurate length_km for axis-aligned geometries."""
+        """Segments should have accurate length for axis-aligned geometries."""
         # 1000 meters horizontally => 1.0 km
         # 2000 meters vertically => 2.0 km
         lines = [
@@ -105,23 +107,47 @@ class TestGridSnapApproach:
 
         # Normalize to set for order independence
         got = {
-            ((sx, sy), (ex, ey), round(length_km, 6))
-            for (sx, sy), (ex, ey), length_km in edges
+            ((sx, sy), (ex, ey), round(length, 6), road_weight)
+            for (sx, sy), (ex, ey), length, road_weight in edges
         }
         expected = {
-            ((0.0, 0.0), (1000.0, 0.0), 1.0),
-            ((0.0, 0.0), (0.0, 2000.0), 2.0),
+            ((0.0, 0.0), (1000.0, 0.0), 1.0, 1_000_000),
+            ((0.0, 0.0), (0.0, 2000.0), 2.0, 2_000_000),
         }
         assert got == expected
 
     def test_segment_length_calculation_diagonal(self):
-        """Segments should have accurate length_km for diagonal geometries."""
+        """Segments should have accurate length for diagonal geometries."""
         # 3-4-5 triangle: 3000m x, 4000m y => 5000m => 5.0 km
         lines = [LineString([(0.0, 0.0), (3000.0, 4000.0)])]
         edges = list(_iter_snapped_edges(lines, snap_m=1.0))
         assert len(edges) == 1
-        (_s, _e, length_km) = edges[0]
-        assert abs(length_km - 5.0) < 1e-6
+        (_s, _e, length, road_weight) = edges[0]
+        assert abs(length - 5.0) < 1e-6
+        assert road_weight == 5_000_000
+
+    def test_millimeters_are_rounded_once_per_edge(self):
+        # 10 m east and 20 m north: 22,360.68 mm, which rounds up.
+        ((_s, _e, _km, road_weight),) = _iter_snapped_edges(
+            [LineString([(0.0, 0.0), (10.0, 20.0)])], snap_m=10.0
+        )
+        assert road_weight == 22_361
+
+    def test_millimeters_of_a_road_do_not_depend_on_its_vertices(self):
+        whole = _build_intersection_graph(
+            [LineString([(0.0, 0.0), (300.0, 0.0)])], snap_precision=10.0
+        )
+        divided = _build_intersection_graph(
+            [LineString([(0.0, 0.0), (100.0, 0.0), (300.0, 0.0)])],
+            snap_precision=10.0,
+        )
+        assert [mm for *_, mm in whole.edges(data="road_weight")] == [300_000]
+        assert sorted(mm for *_, mm in divided.edges(data="road_weight")) == [
+            100_000,
+            200_000,
+        ]
+        # The same two parts in kilometers add up to 0.30000000000000004.
+        assert sum(km for *_, km in divided.edges(data="length")) > 0.3
 
     def test_path_length_equals_sum_of_segments(self):
         """Shortest path length should equal the sum of constituent segment lengths."""
@@ -131,17 +157,17 @@ class TestGridSnapApproach:
             LineString([(0.0, 0.0), (3000.0, 0.0)]),
             LineString([(3000.0, 0.0), (3000.0, 4000.0)]),
         ]
-        G = _build_intersection_graph(lines, snap_precision_m=1.0)
+        G = _build_intersection_graph(lines, snap_precision=1.0)
 
         start = (0.0, 0.0)
         end = (3000.0, 4000.0)
         assert start in G.nodes and end in G.nodes
 
-        path = nx.shortest_path(G, start, end, weight="length_km")
+        path = nx.shortest_path(G, start, end, weight="length")
         total = 0.0
         for i in range(len(path) - 1):
             u, v = path[i], path[i + 1]
-            total += G[u][v]["length_km"]
+            total += G[u][v]["length"]
 
         assert abs(total - 7.0) < 1e-9
 
@@ -210,26 +236,26 @@ class TestDataValidation:
 
     def test_validate_final_graph(self):
         G = nx.Graph()
-        G.add_edge((0.0, 0.0), (100.0, 0.0), length_km=100.0)
-        G.add_edge((100.0, 0.0), (200.0, 0.0), length_km=50.0)
+        G.add_edge((0.0, 0.0), (100.0, 0.0), length=100.0)
+        G.add_edge((100.0, 0.0), (200.0, 0.0), length=50.0)
 
         validation_config = ValidationConfig()
         _validate_final_graph(G, validation_config)
 
     def test_validate_final_graph_disconnected(self):
         G = nx.Graph()
-        G.add_edge((0.0, 0.0), (100.0, 0.0), length_km=100.0)
-        G.add_edge((1000.0, 0.0), (1100.0, 0.0), length_km=100.0)  # Isolated
+        G.add_edge((0.0, 0.0), (100.0, 0.0), length=100.0)
+        G.add_edge((1000.0, 0.0), (1100.0, 0.0), length=100.0)  # Isolated
 
         validation_config = ValidationConfig()
         _validate_final_graph(G, validation_config)
 
     def test_validate_final_graph_invalid_length(self):
         G = nx.Graph()
-        G.add_edge((0.0, 0.0), (100.0, 0.0), length_km=-50.0)  # Negative length
+        G.add_edge((0.0, 0.0), (100.0, 0.0), length=-50.0)  # Negative length
 
         validation_config = ValidationConfig()
-        with pytest.raises(ValueError, match="has invalid length_km"):
+        with pytest.raises(ValueError, match="has invalid length"):
             _validate_final_graph(G, validation_config)
 
     def test_validate_final_graph_high_degree(self):
@@ -237,7 +263,7 @@ class TestDataValidation:
         center = (0.0, 0.0)
 
         for i in range(1500):
-            G.add_edge(center, (float(i), float(i)), length_km=1.0)
+            G.add_edge(center, (float(i), float(i)), length=1.0)
 
         validation_config = ValidationConfig()
         with pytest.raises(ValueError, match="accidental mass snapping bug"):
@@ -286,7 +312,7 @@ class TestIntegratedGraphConstruction:
 
             tiger_zip = self._create_mock_tiger_zip(temp_path, geometries)
 
-            highway_config = HighwayProcessingConfig(min_edge_length_km=0.001)
+            highway_config = HighwayProcessingConfig()
             validation_config = ValidationConfig()
             G = build_highway_graph(
                 tiger_zip=tiger_zip,
@@ -300,9 +326,9 @@ class TestIntegratedGraphConstruction:
             assert len(G.edges) > 0
 
             for _, _, data in G.edges(data=True):
-                assert "length_km" in data
-                assert data["length_km"] > 0
-                assert not np.isnan(data["length_km"])
+                assert "length" in data
+                assert data["length"] > 0
+                assert not np.isnan(data["length"])
 
             total_coords = sum(len(list(geom.coords)) for geom in geometries)
             assert len(G.nodes) < total_coords
@@ -317,7 +343,7 @@ class TestIntegratedGraphConstruction:
 
             tiger_zip = self._create_mock_tiger_zip(temp_path, geometries, mtfcc_codes)
 
-            highway_config = HighwayProcessingConfig(min_edge_length_km=0.001)
+            highway_config = HighwayProcessingConfig()
             validation_config = ValidationConfig()
             with pytest.raises(ValueError, match="No backbone highway segments found"):
                 build_highway_graph(
@@ -328,16 +354,16 @@ class TestIntegratedGraphConstruction:
                 )
 
     def test_snap_precision_configuration(self):
-        snap_precision_m = 10.0
+        snap_precision = 10.0
 
         lines = [LineString([(5.0, 5.0), (15.0, 15.0)])]
-        edges = list(_iter_snapped_edges(lines, snap_m=snap_precision_m))
+        edges = list(_iter_snapped_edges(lines, snap_m=snap_precision))
 
-        for start, end, _ in edges:
-            assert start[0] % snap_precision_m == 0.0
-            assert start[1] % snap_precision_m == 0.0
-            assert end[0] % snap_precision_m == 0.0
-            assert end[1] % snap_precision_m == 0.0
+        for start, end, *_ in edges:
+            assert start[0] % snap_precision == 0.0
+            assert start[1] % snap_precision == 0.0
+            assert end[0] % snap_precision == 0.0
+            assert end[1] % snap_precision == 0.0
 
 
 class TestPerformanceCharacteristics:
@@ -374,7 +400,7 @@ class TestPerformanceCharacteristics:
         import time
 
         start_time = time.time()
-        G = _build_intersection_graph(lines, snap_precision_m=10.0)
+        G = _build_intersection_graph(lines, snap_precision=10.0)
         end_time = time.time()
 
         assert end_time - start_time < 1.0

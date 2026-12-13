@@ -2,7 +2,7 @@
 
 import math
 import tempfile
-from dataclasses import asdict
+from dataclasses import asdict, replace
 from pathlib import Path
 from unittest.mock import patch
 
@@ -12,9 +12,16 @@ import pytest
 import yaml
 from shapely.geometry import Polygon
 
-from netlab_topogen.config import ClusteringConfig
-from netlab_topogen.context import RunContext
-from netlab_topogen.metro_clusters import MetroCluster, load_metro_clusters
+from netlab_topogen._config import ClusteringConfig
+from netlab_topogen._metro_clusters import MetroCluster, load_metro_clusters
+from netlab_topogen._naming import metro_slug
+
+
+@pytest.mark.parametrize("value", [None, 123])
+def test_metro_slug_refuses_non_text_names(value):
+    with pytest.raises(ValueError, match=f"metro name must be text, got {value!r}"):
+        metro_slug(value)
+    assert metro_slug("None") == "none"
 
 
 class TestMetroCluster:
@@ -24,32 +31,29 @@ class TestMetroCluster:
             metro_id="63217",
             name="new-york--newark",
             name_orig="New York--Newark, NY--NJ--CT",
-            uac_code="63217",
-            land_area_km2=8936.2,
-            centroid_x=586515.2,
-            centroid_y=4506242.8,
-            radius_km=53.4,
+            land_area=8936.2,
+            coordinates=(586515.2, 4506242.8),
+            radius=53.4,
         )
 
     def test_cluster_creation(self, sample_cluster):
         assert sample_cluster.metro_id == "63217"
         assert sample_cluster.name == "new-york--newark"
         assert sample_cluster.name_orig == "New York--Newark, NY--NJ--CT"
-        assert sample_cluster.uac_code == "63217"
-        assert sample_cluster.land_area_km2 == 8936.2
-        assert sample_cluster.centroid_x == 586515.2
-        assert sample_cluster.centroid_y == 4506242.8
-        assert sample_cluster.radius_km == 53.4
+
+        assert sample_cluster.land_area == 8936.2
+        assert sample_cluster.coordinates[0] == 586515.2
+        assert sample_cluster.coordinates[1] == 4506242.8
+        assert sample_cluster.radius == 53.4
 
     def test_cluster_immutable(self, sample_cluster):
         with pytest.raises(AttributeError):
             sample_cluster.metro_id = 999
 
-    def test_coordinates_property(self, sample_cluster):
-        coords = sample_cluster.coordinates
-        assert coords == (586515.2, 4506242.8)
-        assert isinstance(coords, tuple)
-        assert len(coords) == 2
+    def test_stores_one_identifier_and_representative_point(self, sample_cluster):
+        assert sample_cluster.coordinates == (586515.2, 4506242.8)
+        assert not hasattr(sample_cluster, "uac_code")
+        assert not hasattr(sample_cluster, "node_key")
 
 
 class TestLoadMetroClusters:
@@ -113,13 +117,12 @@ class TestLoadMetroClusters:
         temp_path.unlink()
 
     def test_load_basic_functionality(self, temp_uac_file, mock_uac_data):
-        clustering_config = ClusteringConfig(max_uac_radius_km=100.0)
+        clustering_config = ClusteringConfig(max_uac_radius=100.0)
 
         clusters = load_metro_clusters(
             uac_path=temp_uac_file,
-            k=3,
             target_crs="EPSG:3857",
-            clustering_config=clustering_config,
+            clustering_config=replace(clustering_config, metro_clusters=3),
         )
 
         assert len(clusters) == 3
@@ -133,7 +136,6 @@ class TestLoadMetroClusters:
             assert clusters[i].metro_id == expected_uace
             assert clusters[i].name == f"urban-area-{i + 1}"
             assert clusters[i].name_orig == f"Urban Area {i + 1}"
-            assert clusters[i].uac_code == expected_uace
 
     def test_load_insufficient_areas(self, temp_uac_file):
         clustering_config = ClusteringConfig()
@@ -141,9 +143,8 @@ class TestLoadMetroClusters:
         with pytest.raises(ValueError, match="Only 5 urban areas available"):
             load_metro_clusters(
                 uac_path=temp_uac_file,
-                k=10,  # More than the 5 available
                 target_crs="EPSG:3857",
-                clustering_config=clustering_config,
+                clustering_config=replace(clustering_config, metro_clusters=10),
             )
 
     def test_override_selects_largest_match_with_non_numeric_index(
@@ -154,13 +155,14 @@ class TestLoadMetroClusters:
         monkeypatch.setattr(gpd, "read_file", lambda *args, **kwargs: areas)
         clusters = load_metro_clusters(
             uac_path=temp_uac_file,
-            k=1,
             target_crs="EPSG:3857",
             clustering_config=ClusteringConfig(
-                max_uac_radius_km=100.0, override_metro_clusters=["Urban Area"]
+                metro_clusters=1,
+                max_uac_radius=100.0,
+                override_metro_clusters=["Urban Area"],
             ),
         )
-        assert [cluster.uac_code for cluster in clusters] == ["UAC01"]
+        assert [cluster.metro_id for cluster in clusters] == ["UAC01"]
 
     def test_load_file_not_found(self):
         nonexistent_path = Path("nonexistent_file.zip")
@@ -170,101 +172,67 @@ class TestLoadMetroClusters:
         with pytest.raises(FileNotFoundError, match="UAC file not found"):
             load_metro_clusters(
                 uac_path=nonexistent_path,
-                k=3,
                 target_crs="EPSG:3857",
-                clustering_config=clustering_config,
+                clustering_config=replace(clustering_config, metro_clusters=3),
             )
 
     def test_radius_calculation(self, temp_uac_file):
-        clustering_config = ClusteringConfig(max_uac_radius_km=100.0)
+        clustering_config = ClusteringConfig(max_uac_radius=100.0)
 
         clusters = load_metro_clusters(
             uac_path=temp_uac_file,
-            k=2,
             target_crs="EPSG:3857",
-            clustering_config=clustering_config,
+            clustering_config=replace(clustering_config, metro_clusters=2),
         )
 
         expected_radius_1 = math.sqrt(50 / math.pi)  # r = sqrt(area/π)
-        assert abs(clusters[0].radius_km - expected_radius_1) < 0.1
+        assert abs(clusters[0].radius - expected_radius_1) < 0.1
 
         expected_radius_2 = math.sqrt(40 / math.pi)
-        assert abs(clusters[1].radius_km - expected_radius_2) < 0.1
+        assert abs(clusters[1].radius - expected_radius_2) < 0.1
 
     def test_numpy_array_indexing(self, temp_uac_file):
-        clustering_config = ClusteringConfig(max_uac_radius_km=100.0)
+        clustering_config = ClusteringConfig(max_uac_radius=100.0)
 
         clusters = load_metro_clusters(
             uac_path=temp_uac_file,
-            k=1,
             target_crs="EPSG:3857",
-            clustering_config=clustering_config,
+            clustering_config=replace(clustering_config, metro_clusters=1),
         )
 
-        assert isinstance(clusters[0].radius_km, float)
-        assert clusters[0].radius_km > 0
+        assert isinstance(clusters[0].radius, float)
+        assert clusters[0].radius > 0
 
     def test_radius_capping(self, temp_uac_file):
-        clustering_config = ClusteringConfig(max_uac_radius_km=2.0)  # Very small cap
+        clustering_config = ClusteringConfig(max_uac_radius=2.0)  # Very small cap
 
         clusters = load_metro_clusters(
             uac_path=temp_uac_file,
-            k=1,
             target_crs="EPSG:3857",
-            clustering_config=clustering_config,
+            clustering_config=replace(clustering_config, metro_clusters=1),
         )
 
-        assert clusters[0].radius_km == 2.0
-
-    @patch("netlab_topogen.metro_clusters._export_cluster_files")
-    def test_export_flag_without_context_does_not_write(
-        self, mock_export, temp_uac_file
-    ):
-        clustering_config = ClusteringConfig(export_clusters=True)
-
-        clusters = load_metro_clusters(
-            uac_path=temp_uac_file,
-            k=2,
-            target_crs="EPSG:3857",
-            clustering_config=clustering_config,
-        )
-
-        assert len(clusters) == 2
-        mock_export.assert_not_called()
-
-    @patch("netlab_topogen.metro_clusters._export_cluster_files")
-    def test_no_export_by_default(self, mock_export, temp_uac_file):
-        clustering_config = ClusteringConfig(export_clusters=False)
-
-        load_metro_clusters(
-            uac_path=temp_uac_file,
-            k=2,
-            target_crs="EPSG:3857",
-            clustering_config=clustering_config,
-        )
-
-        mock_export.assert_not_called()
+        assert clusters[0].radius == 2.0
 
     def test_coordinate_precision(self, temp_uac_file):
         clustering_config = ClusteringConfig()
 
         clusters = load_metro_clusters(
             uac_path=temp_uac_file,
-            k=1,
             target_crs="EPSG:3857",
-            clustering_config=clustering_config,
+            clustering_config=replace(clustering_config, metro_clusters=1),
         )
 
         cluster = clusters[0]
 
-        assert cluster.centroid_x == round(cluster.centroid_x, 1)
-        assert cluster.centroid_y == round(cluster.centroid_y, 1)
+        assert cluster.coordinates[0] == round(cluster.coordinates[0], 1)
+        assert cluster.coordinates[1] == round(cluster.coordinates[1], 1)
 
-        assert cluster.radius_km == round(cluster.radius_km, 2)
+        assert cluster.radius == round(cluster.radius, 2)
 
-        assert cluster.land_area_km2 == round(cluster.land_area_km2, 2)
+        assert cluster.land_area == round(cluster.land_area, 2)
 
-    @patch("netlab_topogen.geo_utils.create_conus_mask")
+    @patch("netlab_topogen._geo_utils.create_conus_mask")
     def test_conus_filtering(self, mock_conus_mask, temp_uac_file, mock_uac_data):
         # Create mock CONUS mask that excludes the last 2 areas
         mock_mask_geom = Polygon([(-102, 38), (-98, 38), (-98, 42), (-102, 42)])
@@ -283,16 +251,15 @@ class TestLoadMetroClusters:
 
             clusters = load_metro_clusters(
                 uac_path=temp_uac_file,
-                k=2,
                 target_crs="EPSG:3857",
-                clustering_config=clustering_config,
+                clustering_config=replace(clustering_config, metro_clusters=2),
                 conus_boundary_path=boundary_path,
             )
 
         assert len(clusters) == 2
         mock_conus_mask.assert_called_once_with(boundary_path, "EPSG:4326")
 
-    @patch("netlab_topogen.geo_utils.create_conus_mask")
+    @patch("netlab_topogen._geo_utils.create_conus_mask")
     def test_conus_filtering_multiple_geometries(self, mock_conus_mask, temp_uac_file):
         # Create mock CONUS mask with multiple geometries (e.g. Alaska + CONUS)
         main_conus = Polygon([(-102, 38), (-98, 38), (-98, 42), (-102, 42)])
@@ -312,9 +279,8 @@ class TestLoadMetroClusters:
 
             clusters = load_metro_clusters(
                 uac_path=temp_uac_file,
-                k=2,
                 target_crs="EPSG:3857",
-                clustering_config=clustering_config,
+                clustering_config=replace(clustering_config, metro_clusters=2),
                 conus_boundary_path=boundary_path,
             )
 
@@ -350,82 +316,6 @@ class TestLoadMetroClusters:
         assert isinstance(representative, Point)
 
 
-class TestExportClusterFiles:
-    @pytest.fixture
-    def sample_clusters(self):
-        return [
-            MetroCluster(
-                metro_id="12345",
-                name="metro-1",
-                name_orig="Metro 1",
-                uac_code="12345",
-                land_area_km2=100.0,
-                centroid_x=1000.0,
-                centroid_y=2000.0,
-                radius_km=10.0,
-            ),
-            MetroCluster(
-                metro_id="67890",
-                name="metro-2",
-                name_orig="Metro 2",
-                uac_code="67890",
-                land_area_km2=200.0,
-                centroid_x=3000.0,
-                centroid_y=4000.0,
-                radius_km=15.0,
-            ),
-        ]
-
-    @patch("netlab_topogen.visualization.export_cluster_map")
-    def test_export_files_basic(self, mock_export_map, sample_clusters):
-        from netlab_topogen.metro_clusters import _export_cluster_files
-
-        with tempfile.TemporaryDirectory() as temp_dir:
-            with patch("netlab_topogen.metro_clusters.Path") as mock_path_class:
-                mock_path_instance = Path(temp_dir) / "processed"
-                mock_path_class.return_value = mock_path_instance
-
-                mock_path_instance.mkdir(parents=True, exist_ok=True)
-
-                with patch.object(gpd.GeoDataFrame, "to_file") as mock_to_file:
-                    _export_cluster_files(
-                        sample_clusters,
-                        "EPSG:3857",
-                        RunContext(Path(temp_dir), "test"),
-                        Path("boundaries.zip"),
-                    )
-
-                    mock_to_file.assert_called_once()
-
-                    mock_export_map.assert_called_once()
-
-    @patch(
-        "netlab_topogen.visualization.export_cluster_map",
-        side_effect=Exception("Mock error"),
-    )
-    def test_export_visualization_error_handling(
-        self, mock_export_map, sample_clusters
-    ):
-        from netlab_topogen.metro_clusters import _export_cluster_files
-
-        with tempfile.TemporaryDirectory() as temp_dir:
-            with patch("netlab_topogen.metro_clusters.Path") as mock_path:
-                output_dir = Path(temp_dir) / "processed"
-                output_dir.mkdir(parents=True, exist_ok=True)
-                mock_path.return_value = output_dir
-
-                with patch.object(gpd.GeoDataFrame, "to_file"):
-                    with pytest.raises(Exception, match="Mock error"):
-                        _export_cluster_files(
-                            sample_clusters,
-                            "EPSG:3857",
-                            RunContext(Path(temp_dir), "test"),
-                            Path("boundaries.zip"),
-                        )
-
-                    mock_export_map.assert_called_once()
-
-
 def test_unmatched_override_does_not_fall_back_to_largest(tmp_path, monkeypatch):
     path = tmp_path / "metros.zip"
     path.touch()
@@ -437,5 +327,7 @@ def test_unmatched_override_does_not_fall_back_to_largest(tmp_path, monkeypatch)
     monkeypatch.setattr(gpd, "read_file", lambda *a, **kw: frame)
     with pytest.raises(ValueError, match="matched no metros"):
         load_metro_clusters(
-            path, 1, "EPSG:5070", ClusteringConfig(override_metro_clusters=["Typo"])
+            path,
+            "EPSG:5070",
+            ClusteringConfig(metro_clusters=1, override_metro_clusters=["Typo"]),
         )

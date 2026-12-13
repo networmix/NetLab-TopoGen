@@ -1,0 +1,105 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "type": "object",
+  "additionalProperties": false,
+  "properties": {
+    "projection": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "target_crs": {
+          "type": "string"
+        }
+      }
+    },
+    "clustering": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "metro_clusters": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "max_uac_radius": {
+          "type": "number",
+          "minimum": 0,
+          "description": "Maximum urban-area radius in the model length unit."
+        },
+        "override_metro_clusters": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "coordinate_precision": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "area_precision": {
+          "type": "integer",
+          "minimum": 0
+        }
+      }
+    },
+    "highway_processing": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "snap_precision": {
+          "type": "number",
+          "exclusiveMinimum": 0,
+          "description": "Road vertex snap grid spacing in the model length unit."
+        },
+        "highway_classes": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        }
+      }
+    },
+    "corridors": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "k_paths": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "k_nearest": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "max_edge": {
+          "type": "number",
+          "minimum": 0,
+          "description": "Maximum straight-line separation for proposed nearest pairs in the model length unit."
+        },
+        "max_corridor_distance": {
+          "type": "number",
+          "minimum": 0,
+          "description": "Maximum road distance for proposed nearest pairs in the model length unit."
+        }
+      }
+    },
+    "validation": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "max_metro_highway_distance": {
+          "type": "number",
+          "minimum": 0,
+          "description": "Maximum distance from a metro to its nearest road vertex in the model length unit."
+        },
+        "max_degree_threshold": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "high_degree_warning": {
+          "type": "integer",
+          "minimum": 0
+        }
+      }
+    }
+  }
+}

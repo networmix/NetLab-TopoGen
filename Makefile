@@ -32,7 +32,7 @@ help:
 	@echo "  make check-ci      - Run non-mutating lint + validation + tests (CI entrypoint)"
 	@echo "  make lint          - Run only linting (non-mutating: ruff + pyright)"
 	@echo "  make format        - Auto-format code with ruff"
-	@echo "  make validate      - Validate YAML configs against schemas"
+	@echo "  make validate      - Validate geography settings and site models"
 	@echo "  make test          - Run tests with coverage (includes slow)"
 	@echo "  make qt            - Run quick tests only (excludes slow)"
 	@echo ""
@@ -125,8 +125,7 @@ qt:
 	@$(PYTEST) --no-cov -m "not slow"
 
 validate:
-	@echo "📋 Validating NetLab-TopoGen config YAMLs..."
-	@$(PYTHON) -c "from pathlib import Path; from netlab_topogen.config import TopologyConfig; files=sorted(p for p in Path('examples').rglob('*') if p.suffix in {'.yml', '.yaml'}); [TopologyConfig.from_yaml(p) for p in files]; print(f'Validated {len(files)} NetLab-TopoGen configs')"
+	@$(PYTHON) -c 'from importlib.resources import files; from netlab_model import build_model, read_document; from netlab_topogen._census import _settings_validator; _settings_validator().validate({}); resource = files("netlab_topogen").joinpath("site_blueprints.yml"); library = read_document(resource.read_bytes(), name=str(resource)).data(); build_model({"network": {"nodes": {name: {"blueprint": name} for name in library["blueprints"]}}}, libraries=[library]); print("Validated geography settings and packaged site models")'
 
 # Build and Package
 build:
