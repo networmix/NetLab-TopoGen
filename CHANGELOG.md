@@ -5,7 +5,7 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## [0.9.0.dev1] (Unreleased)
+## [0.9.0] - 2026-12-13
 
 ### Added
 
@@ -36,7 +36,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Recipes**: Read captured model files directly with NetLab-Model, keeping their original source locations. Build records hash the canonical written YAML.
 - **Model recipes**: Read model lengths, rates and capacities as written decimals. Calculate traffic offers, shares and pair rounding from decimal recipe settings without intermediate floating-point rounding.
 - **Dependencies**: Install the `geography` extra to generate from Census ZIP files. Reading a frozen geography needs only the base installation.
-- **Dependencies**: Require NetLab-Model 0.3 (`netlab-model>=0.3.0.dev1,<0.4`). Neither analysis engine is installed by TopoGen.
+- **Dependencies**: Require NetLab-Model 0.3 (`netlab-model>=0.3.0,<0.4`). Neither analysis engine is installed by TopoGen.
 - **Bandwidth resolution**: The solver refuses a positive generated capacity below the fixed quantum, including after a circuit cut. Set a finer `units.resolution` as indicated in the refusal.
 - **Dependencies**: The `geography` extra no longer installs `contextily`.
 
