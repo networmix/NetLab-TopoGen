@@ -197,10 +197,10 @@ class TestLargestRoadPiece:
 
 
 class TestMetroMergeAttributes:
-    """Regression test for merging metro attributes onto existing highway node."""
+    """A road vertex at a metro location also carries the metro attributes."""
 
     def test_metro_highway_collision_sets_full_metro_attrs(self, monkeypatch):
-        # Build a tiny highway graph with nodes at both metro centroids
+        # Build a tiny highway graph with nodes at both metro representative points
         from netlab_topogen import _integrated_graph as ig
         from netlab_topogen._integrated_graph import _build_corridor_routes
 

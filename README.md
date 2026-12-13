@@ -14,7 +14,8 @@ Use Python 3.11 or later. Run these commands in a terminal:
 pip install netlab-topogen
 ```
 
-The base package includes the recipe runner and NetLab-Model. It does not install
+The base package includes the recipe runner and NetLab-Model
+(`netlab-model>=0.3.0,<0.4`). It does not install
 an analysis engine. To generate from Census archives or run gravity and hose
 traffic, install the `geography` extra.
 
@@ -29,11 +30,11 @@ with `netlab_topogen.run` when integrating it with other tools.
 
 A recipe is an ordered list of named calls. Supply the step definitions with
 `steps=`. Each function receives the previous step's validated NetLab-Model
-`Model` and its parameters as keyword arguments, and returns the next
-validated `Model`. To change the model, edit `model_document(model)`, which
-returns new plain maps, lists and scalars, and build the result with
-`build_model`. Build once per step; a step that changes nothing returns its
-input. The model is passed positionally: declare it positional-only
+`Model` as its first positional argument and the step parameters as keyword
+arguments. It returns a validated `Model`. To change the model, edit the
+plain maps, lists and scalars returned by `model_document(model)` and pass
+the result to `build_model`. Build once per step. A step that changes
+nothing can return its input. Declare the model parameter positional-only
 (`def step(model, /, *, ...)`) if a recipe parameter could share its name.
 Non-file parameters use plain JSON values. A finite `numpy.float64` is passed
 as a Python `float`. Convert `numpy.int64` to Python `int` before passing it.
@@ -64,16 +65,18 @@ count as the same value. Steps are trusted Python code, and the write check
 guards against accidental edits outside their declared sections.
 A missing required section, an undeclared write, a result of the wrong type
 or a model refusal stops the recipe. A refusal of a built-in or external
-step's result keeps the model's places and identifies the recipe entry.
+step's result keeps the source locations reported by NetLab-Model.
 An exception from a recipe entry keeps its type and has a
 `recipe_position` attribute of type `RecipePosition`. Its `index` is
 zero-based and its `name` holds the step name when the entry supplies one.
 For example, the note `recipe[1]['sites']` identifies the second entry.
 
-TopoGen leaves bandwidth settings unchanged. If a positive generated capacity is below the fixed quantum, even after a circuit cut, the solver refuses the question and suggests a finer `units.resolution`.
+TopoGen leaves the model's bandwidth resolution unchanged. Choose a fixed
+`units.resolution` small enough to represent the smallest positive capacity
+the solver will see, including the capacity left after a circuit cut.
 
 Use `files=("file",)` in a step definition when the recipe parameter `file`
-names an input file. The function receives its bytes in place of its path.
+names an input file. A custom step receives the file bytes in place of the path.
 Each build record entry gives the step's `name`, its non-file `parameters`
 as plain JSON data, and `input_digests` keyed by file parameter name. File
 digests cover the bytes passed to the step, not the paths. The
@@ -106,15 +109,17 @@ fabric-link counts omit holders. An empty recipe has no record entries.
 |---|---|
 | `segment` | Highway segments, not corridors or access fibres |
 | `segment_length` | Total length of those segments in the model's length unit |
-| `metro_cable` | Cables at junctions inside cities |
-| `port` | Port carriers inside cities, not corridor port carriers |
-| `device` | PoP devices tagged `core`, `leaf` or `spine` |
+| `metro_cable` | Physical carriers tagged `metro_cable` |
+| `port` | Physical carriers tagged `port`. The built-in `ports` step tags corridor ports separately as `lh_port`. |
+| `device` | Devices tagged `core`, `leaf` or `spine` |
 | `card` | Line cards, including cards that serve corridor ports |
-| `fabric` | Forwarding links tagged `fabric` inside a site design |
+| `fabric` | Forwarding links tagged `fabric` |
 
 Empty pools have a count of zero. Segment lengths are summed as written
 decimals before conversion to a record number. A selected segment without
-a length stops the run and the error names the segment.
+a length stops the run. The `ValueError` names the segment. Its
+`recipe_position` and note identify the final recipe entry, where TopoGen
+computes the pools.
 
 ### Split a wire budget
 
@@ -136,9 +141,9 @@ Budgets accept `numbers.Rational` values (including NumPy integers and
 and whole. Floats use their exact binary value. A zero budget gives every
 named wire zero capacity.
 
-Pass wire names as an iterable, not as a bare string or bytes. The function
-raises `TypeError` for those two inputs and `ValueError` for an invalid budget,
-no wire names or repeated names.
+Pass an iterable of distinct, nonblank strings as wire names. A bare string
+or bytes object raises `TypeError`. An invalid budget, an empty iterable or
+an invalid or repeated name raises `ValueError`.
 
 ### Read a geography file
 
@@ -181,12 +186,13 @@ assert physical.effective("length").value.decode(physical.rows(["ab"])) == [33]
 
 ### Generate geography from Census data
 
-The `geography_from_census` step reads the three local [Census ZIP files](#download-the-geographic-data)
+The `geography_from_census` step reads the three local [Census ZIP files](https://github.com/networmix/NetLab-TopoGen/blob/v0.9.0/README.md#download-the-geographic-data)
 and replaces `physical`. Distances, lengths and radii use `units.length`
 from the recipe's model, which defaults to kilometres. The recipe record
 identifies each input archive by its bytes.
-Save the returned model with `write_model` and use it in another recipe
-with `geography`, without the ZIP files or geographic processing dependencies.
+When starting from an empty model, save the returned model with `write_model`
+and reuse it with `geography`. If your model also has other sections, save
+only `physical` and `units` for this step.
 This example builds the corridor between Nashville and New Orleans.
 
 ```python
@@ -213,12 +219,14 @@ model, record = run(
 Path("census.geo.yaml").write_text(write_model(model), encoding="utf-8")
 ```
 
-In [`settings`](netlab_topogen/schemas/geography_settings.json), use the geographic options in `projection`, `clustering`,
+In [`settings`](https://github.com/networmix/NetLab-TopoGen/blob/v0.9.0/netlab_topogen/schemas/geography_settings.json), use the geographic options in `projection`, `clustering`,
 `highway_processing`, `corridors` and `validation`. Omit a setting to use
 its default. For integer settings such as `k_paths`, use an integer such as
 `1`. The recipe rejects `1.0` and booleans for those settings. Unknown settings
-are refused. Cities have names based on
-their Census area name and code.
+are refused. Set `clustering.metro_clusters` to at least 2. Each pattern in
+`clustering.override_metro_clusters` selects the largest urban area whose
+name matches the case-insensitive regular expression. The patterns must
+select distinct areas. City names use the Census area name and code.
 Each metro records its ring radius in `attrs.radius` in the model's length
 unit. The site-links step uses it to give local cables their lengths.
 
@@ -255,7 +263,8 @@ The step builds the corridor network in four stages.
    `corridors.k_nearest` (default 3) nearest metros in a straight line.
    `corridors.max_edge` drops a proposed pair that is farther apart in a
    straight line, and `corridors.max_corridor_distance` one that is
-   farther apart by road. A pair exactly at the road limit stays. Neither
+   farther apart by road. The road limit rounds to the nearest millimetre
+   and includes pairs exactly at the limit. Neither
    limit is set by default. The step then scans all pairs from the shortest
    road distance, with equal distances in the order of the two metro codes.
    It adds each pair whose metros are not yet connected, and each pair whose
@@ -263,8 +272,8 @@ The step builds the corridor network in four stages.
    link between two sides of the network. The limits do not apply to the
    scan.
 4. **Routes.** Each pair gets up to `corridors.k_paths` available routes,
-   one by default. They are its shortest road routes, and each becomes a
-   corridor.
+   one by default. It orders simple paths by the sum of their unrounded
+   edge lengths, including access fibres. Each path becomes a corridor.
 
 The result is one connected corridor network. With three or more metros it
 stays connected when any one corridor is lost. Two metros select one pair.
@@ -307,13 +316,8 @@ assert model.physical.address(select(model, in_b).rows) == ["yb"]
 A coarser grid can merge road vertices and can also separate a previous
 snap match. It also changes what is measured. The same road can become
 longer or shorter, depending on where its vertices fall, and a metro can get
-a different access vertex. With the archives listed under
-[Download the geographic data](#download-the-geographic-data), road routes
-between metros are about 5% longer on a 150 m grid than on the default.
-
-With those archives, the default projection (`EPSG:5070`) and the default
-10 km access limit, the step supports 2 to 57 metros in order of land area.
-The 58th, McAllen, is 180 km from the kept road network and is refused.
+a different access vertex. If an area exceeds the access limit, check the
+reported distance before increasing `validation.max_metro_highway_distance`.
 
 ### Generate sites
 
@@ -325,7 +329,7 @@ address may be indexed, and one metro may not be inside another.
 
 Set `pops` to the nonnegative integer number of points of presence (PoPs)
 per metro. List the full place addresses of metros that get a data centre
-in `dc_at`, or pass an empty list. The step refuses a geography with no
+once each in `dc_at`, or pass an empty list. The step refuses a geography with no
 metro places and a `dc_at` address that is not a metro. It replaces
 `network.nodes` and adds a physical place for every site. Network groups
 mirror the nesting of the metro's place. A site has the same address as
@@ -404,8 +408,8 @@ The `traffic` step requires `physical` and `network.nodes` and replaces only
 `demands`. It reads data-centre nodes tagged `attrs.role: dc`.
 Pass `dc_power` as a map from full DC node addresses
 to power in watts. The map must contain every DC and no other nodes. Set
-`rate_per_power` to the offered traffic in the model's rate unit per watt and give the step an integer
-`seed`. The generator visits DCs in model address order, independent of
+`rate_per_power` to the offered traffic in the model's rate unit per watt and give the step an
+integer `seed`. The generator visits DCs in model address order, independent of
 the order in which the geography discovered them. Rates are written in the
 model's rate unit.
 
@@ -435,20 +439,26 @@ different settings, pass the same `target_crs` and `coordinate_precision`
 to traffic. After rounding the projected coordinates, the generator measures
 their straight-line distance and clamps it to `min_distance` in the
 model's length unit (default 1 km or 1,000 m). The output attribute
-`euclidean_distance` rounds the effective distance up to a whole model
+`attrs.euclidean_distance` rounds the effective distance up to a whole model
 length unit.
 
 Set `matrix` to name the demand set. `priority_ratios` maps decimal
-string keys to nonnegative shares that sum to one. If omitted, all traffic
-has priority zero. Gravity takes `alpha`, `beta`, `min_distance`,
+string keys such as `"0"` and `"2"` to nonnegative shares that sum to one.
+Use no leading zeros. Without `priority_ratios`, all traffic has priority zero.
+Gravity takes `alpha`, `beta`, `min_distance`,
 `exclude_same_metro`, `max_partners_per_dc` and `jitter_stddev` in
 `gravity`. Hose takes `tilt_exponent`, `beta`, `min_distance`,
 `exclude_same_metro` and `carve_top_k` in `hose`. In either generator
 `exclude_same_metro: true` forbids pairs within a metro. Use `samples`
-to generate multiple hose matrices. For either model set `rounding` in
-the model's rate unit to quantize the total of both directions of each pair,
-and `rounding_policy` to `nearest`, `ceil` or `floor`. The final total may
-differ from the original offer when rounding is enabled.
+to generate multiple hose matrices, named `<matrix>_1`, `<matrix>_2` and so on.
+
+For gravity or hose, set `rounding` to a positive increment in the model's
+rate unit. For each priority, the generator rounds each pair's combined
+rate using `rounding_policy` (`nearest`, `ceil` or `floor`). If the rounded sum
+falls short, it rounds the shortfall to the nearest number of increments
+and gives one each to the pairs with the largest deficits. It never removes
+an excess. The two directions split the final pair rate equally. With
+`rounding` omitted or zero, the generator skips this step.
 
 Save a complete generated model with `write_model` to freeze its matrix.
 Use `traffic` with only `file` to copy its `demands` into another model
@@ -493,11 +503,13 @@ assert model_document(restored)["demands"] == demands
 
 Run `sizing` after `site_links` and `traffic`, before adding site blueprints
 or wiring. It reads a demand set named by `matrix` (default `default`). Each
-demand must resolve to one site at each end. The step sizes the three kinds
-of site link generated by `site_links`, with one named link per declaration
+demand must resolve to one site at each end. The matrix must contain at
+least one demand and the model must have an inter-metro corridor link.
+The step sizes the three kinds of site link generated by `site_links`, with one named link per declaration
 under top-level `network.links`. It refuses counted links, links declared
 inside a node and declarations that resolve to multiple site links. Holders,
-their wires and unrelated links stay unchanged. The resulting site budgets
+their wires and unrelated links stay unchanged. A plain link between sites
+must carry a supported `attrs.kind`. The resulting site budgets
 can be reused across site designs.
 
 Traffic between metros follows the shortest routes on the corridor graph.
@@ -507,23 +519,22 @@ Each corridor must have one positive integer metric shared by both directions.
 At each metro traffic splits equally among the individual outgoing links on
 shortest routes, including parallel links.
 Each corridor's budget covers the larger of its two directed loads times
-`headroom`, rounded up by `quantum`. A corridor with no load keeps its
-capacity. A positive demand between disconnected metros is refused.
+`headroom` (default 1.3, minimum 1), rounded up by `quantum`. A corridor
+with no load keeps its capacity. A positive demand between disconnected metros is refused.
 Demand rates, demand scales and kept capacities use the model's exact
 values. Recipe factors and the quantum use their written decimal values.
 
-A DC–PoP link uses `dc_to_pop_factor` times the sum of sized corridor
-capacities at its PoP. An intra-metro link uses `intra_metro_factor` times
-the smaller of its two PoPs' sums. Those requirements round up by the same
-quantum. `keep_base` preserves existing capacities as minimums after
+A DC–PoP link uses `dc_to_pop_factor` (default 1.2) times the sum of sized corridor
+capacities at its PoP. An intra-metro link uses `intra_metro_factor`
+(default 0.8) times the smaller of its two PoPs' sums. Those requirements round
+up by the same quantum. `keep_base` preserves existing capacities as minimums after
 rounding and is on by default. A kept base must be a whole number of model
 units, including on idle corridors, which always keep their base. Sizing
 refuses fractional kept bases by link name.
 
 `quantum` is in the model's rate unit. If omitted or set to zero, the step
 rounds up to a whole unit of that model rate. An explicit quantum must also
-leave a whole final
-budget on each link so that wiring can split it into whole units.
+leave a whole final budget on each link so that wiring can split it into whole units.
 
 ```python
 from netlab_model import build_model, model_document
@@ -566,7 +577,7 @@ assert model_document(sized)["network"]["links"]["ab"]["capacity"] == 6400
 ### Wire a sized site network
 
 Run `wiring` on a model with plain site links and whole site-link budgets,
-such as the output of `sizing`. Supply `pop` with a [site blueprint](#site-blueprints)
+such as the output of `sizing`. Supply `pop` with a [site blueprint](https://github.com/networmix/NetLab-TopoGen/blob/v0.9.0/README.md#site-blueprints)
 name. It defaults to `single_router`. Omit `at` to apply the design to every PoP.
 Pass a list of metro names in `at` to use the design only there and leave
 other PoPs on `single_router`. A blueprint already defined in the model
@@ -580,10 +591,10 @@ the smaller side repeats equally often. The step refuses a link whose sides
 cannot pair this way. Every wire keeps the link kind, metric and physical
 carrier.
 
-The `whole` split (the default) [divides the budget](#split-a-wire-budget)
+Wiring [divides the budget into whole units](https://github.com/networmix/NetLab-TopoGen/blob/v0.9.0/README.md#split-a-wire-budget)
 separately for each sending end. The step refuses a fractional budget or a
 direction whose wires do not sum to its budget. It never adjusts the budget
-to fit a design. A data centre has one device at `<site>/dc/dc`.
+to fit a design. A DC site such as `A/dc` has one device at `A/dc/dc/dc`.
 
 A demand end written directly as a DC site address, a one-address list or
 `{nodes: address}` follows the DC device. The step preserves the form, rate
@@ -709,7 +720,9 @@ card sizes. The map defaults to empty. Platforms outside the map
 have no line cards. Declare the socket limit with `attrs.ports` and
 the card slot limit with `attrs.slots` on a platform component. Each
 limit is a nonnegative whole count per installed unit. The socket budget
-includes fabric optics and counts each site-wire end once. For platforms
+includes fabric optics. At each wire end, count the larger of the generated
+port count and the sockets required by its optics. Each optic uses one socket
+unless its component sets `attrs.ports`. For platforms
 in the map, the slot count times the card size also bounds the socket
 budget. The step checks the proposed equipment inventory before accepting
 the rewrite. Ports fill cards in lexical wire-name order at each
@@ -753,7 +766,7 @@ chassis or connect sites.
 
 ## Download the geographic data
 
-Create a `data/` directory in the repository and save these files there.
+Create a `data/` directory in your working directory and save these files there.
 Keep the ZIP files as downloaded; do not unpack them.
 
 - [Urban areas (2020)](https://www2.census.gov/geo/tiger/TIGER2020/UAC/tl_2020_us_uac20.zip)
@@ -780,10 +793,11 @@ netlab-topogen generate \
   -o census.geo.yaml
 ```
 
-Pass `census.geo.yaml` to the [geography step](#read-a-geography-file).
-The settings file uses the same keys as the Python step. Without `--settings`,
+Pass `census.geo.yaml` to the [geography step](https://github.com/networmix/NetLab-TopoGen/blob/v0.9.0/README.md#read-a-geography-file).
+The settings file uses the same keys as the Python step. The command starts
+with an empty model, so distances and radii are in kilometres. Without `--settings`,
 the command uses the step's defaults. To generate Census geography as part of a recipe, use
-[`geography_from_census`](#generate-geography-from-census-data).
+[`geography_from_census`](https://github.com/networmix/NetLab-TopoGen/blob/v0.9.0/README.md#generate-geography-from-census-data).
 
 ## Development
 
@@ -797,7 +811,12 @@ make check-ci
 ```
 
 This checks formatting, lint, types, geography settings, packaged site models and tests.
+To include the national Census tests, set `TOPOGEN_CENSUS_DATA` to the directory
+containing the three ZIP files and a `SHA256SUMS` file with one SHA-256 digest
+and filename per line. Without it, those tests are skipped. The two solver
+checks for wire and circuit capacities require NetGraph (`ngraph>=0.28.0,<0.29`).
+
 In a Superset workspace, `bash .superset/workspace.sh setup` installs the
 development environment; the Run button runs these checks.
 
-[Changelog](CHANGELOG.md) · [MIT license](LICENSE)
+[Changelog](https://github.com/networmix/NetLab-TopoGen/blob/v0.9.0/CHANGELOG.md) · [MIT license](https://github.com/networmix/NetLab-TopoGen/blob/v0.9.0/LICENSE)

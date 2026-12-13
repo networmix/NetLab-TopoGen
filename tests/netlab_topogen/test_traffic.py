@@ -690,7 +690,7 @@ def test_three_equal_dc_margins_fix_every_directed_hose_demand(seed):
     }
 
 
-# Bidirectional rows from the address-ordered reference in TopoGen 7e003a5.
+# Seeded bidirectional rates in DC address order.
 # Each tuple stores the pair, distance, and rates for priorities 0 and 2.
 SEEDED_DRAWS = {
     ("gravity", 11): (

@@ -98,7 +98,7 @@ def test_split_refuses_duplicate_wire_names():
 def test_split_refuses_a_bare_string_in_place_of_wire_names(wire_names):
     assert split_capacity(11, ["w01"]) == {"w01": 11}
     with pytest.raises(
-        TypeError, match="^wire_names must be a sequence of names, not a string$"
+        TypeError, match="^wire_names must be an iterable other than str or bytes$"
     ):
         split_capacity(11, wire_names)
 

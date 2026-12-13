@@ -34,7 +34,7 @@ def split_capacity(
         raise ValueError(message)
 
     if isinstance(wire_names, (str, bytes)):
-        raise TypeError("wire_names must be a sequence of names, not a string")
+        raise TypeError("wire_names must be an iterable other than str or bytes")
     names = []
     seen = set()
     for position, name in enumerate(wire_names):

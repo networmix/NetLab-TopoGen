@@ -1,4 +1,4 @@
-"""Generate a geography recipe document from local Census archives."""
+"""Generate model geography from local Census archives."""
 
 from __future__ import annotations
 
