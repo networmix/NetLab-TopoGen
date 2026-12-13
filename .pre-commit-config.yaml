@@ -21,7 +21,7 @@ repos:
   - repo: local
     hooks:
       - id: validate-schema
-        name: Validate NetLab-TopoGen config schemas
+        name: Validate geography settings and site models
         entry: make validate
         language: system
         always_run: true

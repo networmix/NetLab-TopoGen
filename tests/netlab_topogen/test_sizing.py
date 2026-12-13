@@ -1,0 +1,499 @@
+"""Check site-link provisioning through the model recipe API."""
+
+from copy import deepcopy
+from itertools import permutations
+from pathlib import Path
+
+import pytest
+from netlab_model import Model, Refused, build_model, model_document
+
+from netlab_topogen import run, sites, sizing
+
+ROOT = Path(__file__).resolve().parents[2]
+STEPS = {"sizing": sizing, "sites": sites}
+
+
+def _demand(source, destination, rate):
+    return {"source": source, "destination": destination, "rate": rate}
+
+
+def _link(a, b, *, metric=1, base=10, kind="inter_metro_corridor"):
+    return {
+        "ends": [f"/{a}", f"/{b}"],
+        "metric": metric,
+        "capacity": base,
+        "attrs": {"kind": kind},
+    }
+
+
+def _document(links, demands, *, metros="AB", pops=1):
+    model, _ = run(
+        [{"sites": {"pops": pops, "dc_at": list(metros)}}],
+        steps=STEPS,
+        start=build_model(
+            {
+                "physical": {
+                    m: {"attrs": {"kind": "metro", "radius": 10}} for m in metros
+                }
+            }
+        ),
+    )
+    document = model_document(model)
+    document["network"]["links"] = links
+    document["demands"] = {"default": {"demands": demands}}
+    return document
+
+
+def _size(document, **params):
+    return run([{"sizing": params}], steps=STEPS, start=build_model(document))
+
+
+def _capacities(value):
+    model = value if isinstance(value, Model) else build_model(value)
+    rows = range(len(model.links))
+    return dict(
+        zip(
+            model.links.address(rows),
+            model.links.effective("capacity").value.decode(rows),
+            strict=True,
+        )
+    )
+
+
+def _asymmetric(base=10):
+    return _document(
+        {"ab": _link("A/pop[1]", "B/pop[1]", base=base)},
+        {"out": _demand("A/dc", "B/dc", 2500), "back": _demand("B/dc", "A/dc", 1000)},
+    )
+
+
+@pytest.mark.parametrize(
+    "shape",
+    [
+        "mixed",
+        "count-only",
+        "overridden",
+        "multi-end",
+        "scoped",
+        "scoped-only",
+        "untagged",
+    ],
+)
+def test_refuses_unsupported_site_link_declarations_before_routing(shape):
+    start = _asymmetric()
+    if shape == "multi-end":
+        start = _document(
+            {"ab": _link("A/pop[1]", "B/pop[1]")},
+            {"out": _demand("A/dc", "B/dc", 2500)},
+            pops=2,
+        )
+    links = start["network"]["links"]
+    if shape in ("mixed", "count-only", "overridden"):
+        links["second"] = deepcopy(links["ab"])
+        if shape == "mixed":
+            links["third"] = deepcopy(links["ab"])
+            expected = dict.fromkeys(links, 1084)
+        else:
+            expected = dict.fromkeys(links, 1625)
+        assert _capacities(_size(start)[0]) == expected
+        links["ab"]["count"] = 2
+        del links["second"]
+        name = "ab[1]"
+        if shape == "overridden":
+            links.update({"ab[1]": {"capacity": 10}, "ab[2]": {"capacity": 10}})
+    elif shape == "multi-end":
+        assert _capacities(_size(start)[0]) == {"ab": 3250}
+        links["ab"]["ends"][0] = ["/A/pop[1]", "/A/pop[2]"]
+        assert list(build_model(start).links.addresses) == ["ab", "ab"]
+        name = "ab"
+    else:
+        links["dc1"] = _link("A/dc", "A/pop[1]", kind="dc_to_pop")
+        assert _capacities(_size(start)[0]) == {"ab": 3250, "dc1": 3900}
+        if shape == "untagged":
+            del links["dc1"]["attrs"]
+            name = "dc1"
+        else:
+            start["network"]["nodes"]["A"]["links"] = {"dc1": links.pop("dc1")}
+            if shape == "scoped-only":
+                del start["network"]["links"]
+            name = "A/dc1"
+
+    assert name in _capacities(start)
+    original = deepcopy(start)
+    remedy = (
+        "expected a site link kind from site_links"
+        if shape == "untagged"
+        else "sizing supports one named link per declaration at the top level"
+    )
+    with pytest.raises(ValueError) as error:
+        _size(start)
+    assert str(error.value) == f"link {name!r}: {remedy}"
+    assert start == original
+
+
+def test_corridor_metric_must_be_one_positive_integer_for_both_directions():
+    start = _asymmetric()
+    link = start["network"]["links"]["ab"]
+    link["metric"] = 7
+    assert _capacities(_size(start)[0]) == {"ab": 3250}
+    link["metric"] = {"A/pop[1]": 1, "B/pop[1]": 7}
+    build_model(start)
+    with pytest.raises(ValueError) as error:
+        _size(start)
+    assert str(error.value) == (
+        "corridor 'ab': Each corridor must have one positive integer metric "
+        "shared by both directions."
+    )
+
+
+def test_fractional_kept_base_is_refused_by_name_without_rounding():
+    start = _asymmetric(3250.5)
+    assert _capacities(_size(start, keep_base=False)[0]) == {"ab": 3250}
+    message = "link 'ab': kept base capacity must be a whole number of model units"
+    for headroom in (1.3, 2):
+        with pytest.raises(ValueError) as error:
+            _size(start, headroom=headroom)
+        assert str(error.value) == message
+    for demand in start["demands"]["default"]["demands"].values():
+        demand["rate"] = 0
+    for keep_base in (True, False):
+        with pytest.raises(ValueError) as error:
+            _size(start, keep_base=keep_base)
+        assert str(error.value) == message
+
+
+def test_peak_headroom_and_explicit_quantum():
+    start = _asymmetric()
+    sized, (first,) = _size(start, headroom=1.3, quantum=3200)
+    expected = deepcopy(start)
+    expected["network"]["links"]["ab"]["capacity"] = 6400
+    assert model_document(sized) == expected and _capacities(sized) == {"ab": 6400}
+    assert start == _asymmetric()
+    assert first["input_digest"] != first["output_digest"]
+    assert first["parameters"] == {"headroom": 1.3, "quantum": 3200}
+    start["network"]["links"]["ab"]["ends"].reverse()
+    assert _capacities(_size(start, headroom=1.3, quantum=3200)[0]) == {"ab": 6400}
+
+
+@pytest.mark.parametrize(
+    ("peak", "quantum", "expected"),
+    [(2501, 0, 3252), (2500, 0, 3250), (2500, 3200, 6400)],
+)
+def test_whole_unit_rounding_at_the_quantum_boundary(peak, quantum, expected):
+    document = _document(
+        {"ab": _link("A/pop[1]", "B/pop[1]")}, {"out": _demand("A/dc", "B/dc", peak)}
+    )
+    assert _capacities(_size(document, headroom=1.3, quantum=quantum)[0]) == {
+        "ab": expected
+    }
+
+
+def test_base_minimum_is_applied_after_quantization():
+    assert _capacities(_size(_asymmetric(9600), headroom=1.3, quantum=3200)[0]) == {
+        "ab": 9600
+    }
+    assert _capacities(_size(_asymmetric(6500), headroom=1.3, quantum=3200)[0]) == {
+        "ab": 6500
+    }
+    assert _capacities(_size(_asymmetric(9600), quantum=3200, keep_base=False)[0]) == {
+        "ab": 6400
+    }
+
+
+def test_without_quantum_provisions_one_whole_model_unit_per_third():
+    start = _document(
+        {name: _link("A/pop[1]", "B/pop[1]") for name in ("a", "b", "c")},
+        {"d": _demand("A/dc", "B/dc", 1)},
+    )
+    expected = dict.fromkeys(("a", "b", "c"), 1)
+    assert _capacities(_size(start, headroom=1, keep_base=False)[0]) == expected
+    start["units"] = {"rate": "Mb/s"}
+    assert (
+        _capacities(_size(start, headroom=1, quantum=0, keep_base=False)[0]) == expected
+    )
+
+
+def test_parallel_links_split_locally_not_equally_over_complete_paths():
+    links = {
+        f"{a}{b}{i}": _link(f"{a}/pop[1]", f"{b}/pop[1]")
+        for a, b, count in (("A", "B", 2), ("A", "C", 1), ("B", "D", 1), ("C", "D", 3))
+        for i in range(count)
+    }
+    start = _document(links, {"d": _demand("A/dc", "D/dc", 120)}, metros="ABCD")
+    sized, _ = _size(start, headroom=1.5, quantum=10)
+    assert _capacities(sized) == {
+        "AB0": 60,
+        "AB1": 60,
+        "AC0": 60,
+        "BD0": 120,
+        "CD0": 20,
+        "CD1": 20,
+        "CD2": 20,
+    }
+
+
+@pytest.mark.parametrize("metric,expected", [(2, (60, 60, 60)), (3, (10, 120, 120))])
+def test_metric_and_equal_cost_routes_with_different_hop_counts(metric, expected):
+    start = _document(
+        {
+            "ab": _link("A/pop[1]", "B/pop[1]", metric=metric),
+            "ac": _link("A/pop[1]", "C/pop[1]"),
+            "cb": _link("C/pop[1]", "B/pop[1]"),
+        },
+        {
+            "first": _demand("A/dc", "B/dc", 50),
+            "second": _demand("A/dc", "B/dc", 70),
+            "reverse": _demand("B/dc", "A/dc", 20),
+        },
+        metros="ABC",
+    )
+    assert _capacities(_size(start, headroom=1, keep_base=False)[0]) == dict(
+        zip(("ab", "ac", "cb"), expected, strict=True)
+    )
+
+
+@pytest.mark.parametrize(
+    "rate,expected", [(3199.9, 3200), (3200, 3200), (3200.1, 6400)]
+)
+def test_quantum_boundaries(rate, expected):
+    start = _asymmetric()
+    start["demands"]["default"]["demands"]["out"]["rate"] = rate
+    assert _capacities(_size(start, headroom=1, quantum=3200)[0]) == {"ab": expected}
+
+
+@pytest.mark.parametrize(("second", "budget"), [(0.9, 1), (0.9000000000000001, 2)])
+def test_the_exact_decimal_sum_of_model_rates_at_a_budget_boundary(second, budget):
+    start = _asymmetric()
+    demands = start["demands"]["default"]["demands"]
+    demands["out"]["rate"], demands["back"]["rate"] = 0.1, 0
+    demands["extra"] = dict(demands["out"], rate=second)
+    # 0.1 + 0.9 is exactly 1; the second case is 1 + 10**-16.
+    assert _capacities(_size(start, headroom=1, keep_base=False)[0]) == {"ab": budget}
+
+
+def test_kept_base_preserves_the_exact_decimal_value_of_a_model_float():
+    start = _asymmetric(1e23)
+    assert _capacities(_size(start)[0]) == {"ab": 10**23}
+
+
+def test_quantum_is_in_the_models_unit_and_can_be_fractional():
+    start = _asymmetric()
+    demands = start["demands"]["default"]["demands"]
+    demands["out"]["rate"], demands["back"]["rate"] = 0.91, 0.1
+    assert _capacities(_size(start, headroom=1, quantum=0.1, keep_base=False)[0]) == {
+        "ab": 1
+    }
+    start["units"] = {"rate": "Mb/s"}
+    demands["out"]["rate"], demands["back"]["rate"] = 910, 100
+    assert _capacities(_size(start, headroom=1, quantum=100, keep_base=False)[0]) == {
+        "ab": 1000
+    }
+
+
+def test_local_links_use_each_pops_sized_egress_including_unused_corridors():
+    start = _document(
+        {
+            "ab": _link("A/pop[1]", "B/pop[1]", base=100),
+            "ac": _link("A/pop[1]", "C/pop[1]", base=200),
+            "ab2": _link("A/pop[2]", "B/pop[2]", base=80),
+            "dc1": _link("A/dc", "A/pop[1]", kind="dc_to_pop"),
+            "dc2": _link("A/pop[2]", "A/dc", kind="dc_to_pop"),
+            "intra": _link("A/pop[1]", "A/pop[2]", kind="intra_metro"),
+            "other": _link("B/pop[1]", "B/device", kind="unrelated", base=17),
+        },
+        {"local": _demand("A/dc", "A/pop[1]", 500), "zero": _demand("A/dc", "B/dc", 0)},
+        metros="ABC",
+        pops=2,
+    )
+    start["network"]["nodes"]["B"]["nodes"]["device"] = {}
+    sized, _ = _size(start, quantum=10, keep_base=False)
+    assert _capacities(sized) == {
+        "ab": 100,
+        "ac": 200,
+        "ab2": 80,
+        "dc1": 360,
+        "dc2": 100,
+        "intra": 70,
+        "other": 17,
+    }
+
+
+def test_holders_and_their_children_are_not_sized():
+    start = _asymmetric()
+    wire = _link("A/pop[1]", "B/pop[1]", base=1600)
+    holder = {
+        "ends": ["A", "B"],
+        "attrs": {"kind": "inter_metro_corridor"},
+        "links": {"w1": wire, "w2": deepcopy(wire)},
+    }
+    start["network"]["links"]["holder"] = holder
+    sized, _ = _size(start, headroom=1.3, quantum=3200)
+    document = model_document(sized)
+    assert document["network"]["links"]["holder"] == holder
+    assert _capacities(sized) == {
+        "ab": 6400,
+        "holder": 3200,
+        "holder/w1": 1600,
+        "holder/w2": 1600,
+    }
+    document["network"]["links"]["holder"]["capacity"] = 3200
+    with pytest.raises(Refused, match="A holder writes no capacity"):
+        build_model(document)
+
+
+def test_disconnected_demand_refuses_without_mutating_the_document():
+    start = _document(
+        {"ab": _link("A/pop[1]", "B/pop[1]")},
+        {"offered": _demand("A/dc", "C/dc", 5)},
+        metros="ABC",
+    )
+    before = deepcopy(start)
+    with pytest.raises(ValueError, match="no corridor route from 'A' to 'C'") as error:
+        _size(start)
+    assert error.value.__notes__ == ["recipe[0]['sizing']"]
+    assert start == before
+    start["demands"]["default"]["demands"]["offered"]["rate"] = 0
+    assert _capacities(_size(start)[0]) == {"ab": 10}
+
+
+def test_selects_matrix_and_reads_its_effective_scale():
+    start = _asymmetric()
+    start["demands"]["choice"] = {
+        "scale": 2.5,
+        "demands": {"d": _demand("/B/dc", "A/dc", 5)},
+    }
+    assert _capacities(
+        _size(start, matrix="choice", headroom=1, keep_base=False)[0]
+    ) == {"ab": 13}
+    with pytest.raises(ValueError, match="unknown demand matrix 'other'"):
+        _size(start, matrix="other")
+    start["demands"]["choice"] = {
+        "demands": {"d": {**_demand("A/dc", "B/dc", 5), "count": 0}}
+    }
+    with pytest.raises(ValueError, match="demand matrix 'choice' is empty"):
+        _size(start, matrix="choice")
+
+
+@pytest.mark.parametrize(("scale", "budget"), [(0.1, 1), (0.10000000000000002, 2)])
+def test_written_model_scale_at_the_whole_demand_boundary(scale, budget):
+    start = _asymmetric()
+    start["demands"]["default"] = {
+        "scale": scale,
+        "demands": {"d": _demand("A/dc", "B/dc", 10)},
+    }
+    # Ten times the first scale is exactly 1; the second gives 1 + 2 * 10**-16.
+    assert _capacities(_size(start, headroom=1, quantum=1, keep_base=False)[0]) == {
+        "ab": budget
+    }
+
+
+@pytest.mark.parametrize(
+    "params,message,kind",
+    [
+        ({"matrix": False}, "matrix must be a nonempty", ValueError),
+        ({"headroom": 0.9}, "headroom must be finite and at least 1", ValueError),
+        ({"quantum": -1}, "quantum must be finite and at least 0", ValueError),
+        ({"dc_to_pop_factor": True}, "dc_to_pop_factor must be finite", ValueError),
+        (
+            {"intra_metro_factor": "small"},
+            "intra_metro_factor must be finite",
+            ValueError,
+        ),
+        ({"keep_base": 1}, "keep_base must be a boolean", ValueError),
+        ({"enabled": False}, "unexpected keyword argument 'enabled'", TypeError),
+    ],
+)
+def test_invalid_parameters(params, message, kind):
+    start = _asymmetric()
+    assert _capacities(_size(start)[0]) == {"ab": 3250}
+    with pytest.raises(kind, match=message):
+        _size(start, **params)
+
+
+def test_refuses_a_zero_corridor_metric_and_wrong_corridor_role():
+    start = _asymmetric()
+    assert _capacities(_size(start)[0]) == {"ab": 3250}
+    link = start["network"]["links"]["ab"]
+    link["metric"] = 0
+    with pytest.raises(
+        ValueError,
+        match="corridor 'ab': Each corridor must have one positive integer metric",
+    ):
+        _size(start)
+    link["metric"] = 1
+    link["ends"][1] = "B/dc"
+    with pytest.raises(ValueError, match="link 'ab' has invalid ends"):
+        _size(start)
+    start["network"]["links"] = {}
+    with pytest.raises(ValueError, match="no inter-metro corridor links to size"):
+        _size(start)
+
+
+def test_chain_budgets_derived_by_hand():
+    links = {
+        f"{a}{b}{i}": _link(f"{a}/pop[{i}]", f"{b}/pop[{i}]")
+        for a, b in (("A", "B"), ("B", "C"))
+        for i in (1, 2)
+    }
+    for a in "ABC":
+        links[f"{a}-intra"] = _link(f"{a}/pop[1]", f"{a}/pop[2]", kind="intra_metro")
+        for i in (1, 2):
+            links[f"{a}-dc{i}"] = _link(f"{a}/dc", f"{a}/pop[{i}]", kind="dc_to_pop")
+    demands = {
+        a + b: _demand(f"{a}/dc", f"{b}/dc", 15000) for a, b in permutations("ABC", 2)
+    }
+    sized, _ = _size(_document(links, demands, metros="ABC", pops=2), quantum=3200)
+    assert _capacities(sized) == {
+        "AB1": 22400,
+        "AB2": 22400,
+        "BC1": 22400,
+        "BC2": 22400,
+        "A-intra": 19200,
+        "B-intra": 38400,
+        "C-intra": 19200,
+        "A-dc1": 28800,
+        "A-dc2": 28800,
+        "B-dc1": 54400,
+        "B-dc2": 54400,
+        "C-dc1": 28800,
+        "C-dc2": 28800,
+    }
+
+
+def test_readme_sizing_example():
+    path = ROOT / "README.md"
+    section = path.read_text(encoding="utf-8").split(
+        "### Size site links from traffic", 1
+    )[1]
+    code = section.split("```python\n", 1)[1].split("```", 1)[0]
+    namespace = {}
+    exec(compile(code, str(path), "exec"), namespace)
+    assert _capacities(namespace["sized"]) == {"ab": 6400}
+
+
+def test_a_kept_sending_end_minimum_is_not_reduced():
+    start = _asymmetric()
+    start["network"]["links"]["ab"]["capacity"] = {"A/pop[1]": 10, "B/pop[1]": 9600}
+    assert _capacities(_size(start, quantum=3200)[0]) == {"ab": 9600}
+
+
+def test_fractional_quantum_must_produce_a_whole_budget():
+    start = _asymmetric()
+    demands = start["demands"]["default"]["demands"]
+    demands["out"]["rate"], demands["back"]["rate"] = 0.21, 0
+    assert _capacities(_size(start, headroom=1, keep_base=False)[0]) == {"ab": 1}
+    with pytest.raises(
+        ValueError, match="link 'ab': budget must be a whole number of model units"
+    ):
+        _size(start, headroom=1, quantum=0.1, keep_base=False)
+
+
+def test_demand_requires_one_resolved_site_at_each_end():
+    start = _asymmetric()
+    assert _capacities(_size(start)[0]) == {"ab": 3250}
+    out = start["demands"]["default"]["demands"]["out"]
+    out.update(source=["A/dc", "A/pop[1]"], mode="pairwise")
+    with pytest.raises(
+        ValueError, match="demand 'default/out' must have one site at each end"
+    ):
+        _size(start)
