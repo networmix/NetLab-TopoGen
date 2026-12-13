@@ -190,9 +190,9 @@ def test_legacy_names_are_unknown(tmp_path, name):
         _read(tmp_path, {"nodes": {"site": {"blueprint": name}}})
 
 
-def test_readme_site_blueprints_example(tmp_path, monkeypatch):
-    readme = Path(__file__).resolve().parents[2] / "README.md"
-    section = readme.read_text(encoding="utf-8").split("### Site blueprints", 1)[1]
+def test_docs_site_blueprints_example(tmp_path, monkeypatch):
+    page = Path(__file__).resolve().parents[2] / "docs" / "recipes.md"
+    section = page.read_text(encoding="utf-8").split("## Site blueprints", 1)[1]
     source, example = re.search(
         r"```yaml\n(.*?)```.*?```python\n(.*?)```", section, re.S
     ).groups()

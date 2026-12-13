@@ -409,9 +409,9 @@ def test_name_collision_does_not_replace_an_existing_record(kind):
     assert model_document(start_model) == before
 
 
-def test_readme_site_links_example():
-    path = Path(__file__).resolve().parents[2] / "README.md"
-    section = path.read_text(encoding="utf-8").split("### Connect sites", 1)[1]
+def test_docs_site_links_example():
+    path = Path(__file__).resolve().parents[2] / "docs" / "recipes.md"
+    section = path.read_text(encoding="utf-8").split("## Connect sites", 1)[1]
     code = section.split("```python\n", 1)[1].split("```", 1)[0]
     namespace = {}
     exec(compile(code, str(path), "exec"), namespace)

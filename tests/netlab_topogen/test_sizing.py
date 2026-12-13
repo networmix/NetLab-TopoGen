@@ -460,10 +460,10 @@ def test_chain_budgets_derived_by_hand():
     }
 
 
-def test_readme_sizing_example():
-    path = ROOT / "README.md"
+def test_docs_sizing_example():
+    path = ROOT / "docs" / "recipes.md"
     section = path.read_text(encoding="utf-8").split(
-        "### Size site links from traffic", 1
+        "## Size site links from traffic", 1
     )[1]
     code = section.split("```python\n", 1)[1].split("```", 1)[0]
     namespace = {}

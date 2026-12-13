@@ -909,16 +909,16 @@ def test_frozen_matrix_reads_only_the_hashed_snapshot(tmp_path, monkeypatch):
     assert captured == [saved]
 
 
-def test_readme_traffic_example(tmp_path, monkeypatch):
+def test_docs_traffic_example(tmp_path, monkeypatch):
     section = (
-        (ROOT / "README.md")
+        (ROOT / "docs" / "recipes.md")
         .read_text(encoding="utf-8")
-        .split("### Generate or replay traffic\n", 1)[1]
+        .split("## Generate or replay traffic\n", 1)[1]
     )
     code = section.split("```python\n", 1)[1].split("\n```", 1)[0]
     monkeypatch.chdir(tmp_path)
     namespace = {}
-    exec(compile(code, str(ROOT / "README.md"), "exec"), namespace)
+    exec(compile(code, str(ROOT / "docs" / "recipes.md"), "exec"), namespace)
     assert sum(r["rate"] for r in matrix(model_document(namespace["model"]))) == 600
     assert (
         yaml.safe_load((tmp_path / "matrix.yaml").read_text())["demands"]

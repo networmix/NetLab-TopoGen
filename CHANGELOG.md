@@ -8,7 +8,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [0.9.0] - 2026-12-13
 
 **BREAKING** NetLab-TopoGen generates NetLab-Model documents. Build a network
-with [Python recipes](README.md#model-recipes). The command line generates
+with [Python recipes](docs/recipes.md#model-recipes). The command line generates
 the geography that a recipe can read.
 
 ### Changed

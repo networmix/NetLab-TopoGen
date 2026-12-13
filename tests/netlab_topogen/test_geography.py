@@ -489,11 +489,11 @@ physical:
     }
 
 
-def test_readme_geography_example(tmp_path, monkeypatch):
-    readme = (ROOT / "README.md").read_text(encoding="utf-8")
-    section = readme.split("### Read a geography file", 1)[1]
+def test_docs_geography_example(tmp_path, monkeypatch):
+    page = (ROOT / "docs" / "geography.md").read_text(encoding="utf-8")
+    section = page.split("## Read a geography file", 1)[1]
     text = section.split("```yaml\n", 1)[1].split("```", 1)[0]
     example = section.split("```python\n", 1)[1].split("```", 1)[0]
     (tmp_path / "fork.geo.yaml").write_text(text, encoding="utf-8")
     monkeypatch.chdir(tmp_path)
-    exec(compile(example, str(ROOT / "README.md"), "exec"), {})
+    exec(compile(example, str(ROOT / "docs" / "geography.md"), "exec"), {})

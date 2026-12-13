@@ -156,8 +156,8 @@ def test_split_keeps_wide_integer_exact():
     }
 
 
-def test_readme_split_example():
-    readme = Path(__file__).resolve().parents[2] / "README.md"
-    section = readme.read_text(encoding="utf-8").split("### Split a wire budget", 1)[1]
+def test_docs_split_example():
+    page = Path(__file__).resolve().parents[2] / "docs" / "recipes.md"
+    section = page.read_text(encoding="utf-8").split("## Split a wire budget", 1)[1]
     example = section.split("```python\n", 1)[1].split("```", 1)[0]
-    exec(compile(example, str(readme), "exec"), {})
+    exec(compile(example, str(page), "exec"), {})

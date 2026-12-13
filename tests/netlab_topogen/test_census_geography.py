@@ -307,17 +307,13 @@ def test_census_lists_every_metro_around_a_carrier_in_name_order(fork_archives):
     assert physical[route_ac[-1]]["attrs"]["metros"] == [a, c]
 
 
-def test_readme_metro_selectors():
-    readme = ROOT / "README.md"
-    section = readme.read_text(encoding="utf-8").split(
-        "### Generate geography from Census data", 1
+def test_docs_metro_selectors():
+    page = ROOT / "docs" / "geography.md"
+    section = page.read_text(encoding="utf-8").split(
+        "### Select highway and metro carriers", 1
     )[1]
-    example = (
-        section.split("To leave metro roads out", 1)[1]
-        .split("```python\n", 1)[1]
-        .split("```", 1)[0]
-    )
-    exec(compile(example, str(readme), "exec"), {})
+    example = section.split("```python\n", 1)[1].split("```", 1)[0]
+    exec(compile(example, str(page), "exec"), {})
 
 
 def test_census_tags_only_cities_as_metros(fork_archives):
