@@ -68,6 +68,9 @@ A [custom recipe step](recipes.md#model-recipes) sets the capacity and the
 carrier of link `b`. NetLab-Model resolves the excavation into the set of
 failed links for each generated model.
 
+After generating the variants, the script keeps its `separated` model and
+asks about a larger offer under the same duct cut.
+
 ```python
 from pathlib import Path
 
@@ -96,6 +99,8 @@ for name, capacity, carrier in [
         steps={"redesign": step},
         start=base,
     )
+    if name == "separated":
+        separated = model
     Path(f"{name}.yaml").write_text(write_model(model), encoding="utf-8")
     cases = ask(model, "fit").studies[0].cases
     (failed,) = (
@@ -104,17 +109,52 @@ for name, capacity, carrier in [
         if cause
     )
     print(f"{name}: {capacity} Gb/s per link, duct cut disables {', '.join(failed)}")
+
+
+def set_scale(model, /, *, scale):
+    document = model_document(model)
+    document["questions"]["fit"]["scale"] = scale
+    return build_model(document)
+
+
+question_steps = {
+    "set_scale": Step(
+        set_scale, reads=("questions.fit",), writes=("questions.fit.scale",)
+    )
+}
+for scale in (1, 1.5, 1):
+    changed, _ = run(
+        [{"set_scale": {"scale": scale}}], steps=question_steps, start=separated
+    )
+    (offer,) = ask(changed, "fit").pairs.demand_units(1)
+    print(f"fit at scale {scale:g}: {offer} Gb/s offered")
 ```
 
 ```text
 shared: 100 Gb/s per link, duct cut disables a, b
 upgraded: 200 Gb/s per link, duct cut disables a, b
 separated: 100 Gb/s per link, duct cut disables a
+fit at scale 1: 80 Gb/s offered
+fit at scale 1.5: 120 Gb/s offered
+fit at scale 1: 80 Gb/s offered
 ```
 
 From those failed links, steady-state delivery after the excavation is
 0 Gb/s in `shared.yaml` and `upgraded.yaml`. In `separated.yaml`, links
 `b` and `d` survive and can carry the full 80 Gb/s after convergence.
-Use the generated models with
-[NetLab](https://github.com/networmix/NetLab/blob/v0.8.0/README.md)
-to answer the placement question.
+
+## Revisit the question on the separated design
+
+The 120 Gb/s offer tests the single 100 Gb/s path left after the duct cut.
+Each question run starts from the same validated `separated` model in this
+process. The step changes only the question's scale. `ask` prepares the
+offer and the failure cases. The script reads the offer in whole Gb/s.
+To compute delivered traffic for an offer, pass that iteration's
+`changed` model to
+[NetLab](https://github.com/networmix/NetLab/blob/v0.8.0/README.md).
+
+Each call to `run` returns its own record of the steps it ran.
+`base.sources` identifies the original file and records its bytes. Models
+built from the steps' mappings have locations in those mappings. If you
+change the source file, design parameters or design step, prepare the
+variant again before asking about that design.

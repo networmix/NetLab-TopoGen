@@ -2,7 +2,11 @@
 
 from pathlib import Path
 
-from netlab_model import ask, model_document, read_model, select
+import netlab_model
+from netlab_model import Source, ask, model_document, read_model, select, write_model
+
+import netlab_topogen
+from netlab_topogen import run
 
 ROOT = Path(__file__).resolve().parents[2]
 
@@ -46,10 +50,24 @@ def test_docs_shared_duct(tmp_path, monkeypatch, capsys):
     page = ROOT / "docs" / "shared-duct.md"
     content = page.read_text(encoding="utf-8")
     script, expected_output = _example_with_output(content)
-    (tmp_path / "diamond.yaml").write_text(
-        _code_block(content, "yaml"), encoding="utf-8"
-    )
+    source = _code_block(content, "yaml").encode("utf-8")
+    (tmp_path / "diamond.yaml").write_bytes(source)
     monkeypatch.chdir(tmp_path)
+    calls = []
+    requests = []
+
+    def observe_run(recipe, *, steps, start):
+        model, record = run(recipe, steps=steps, start=start)
+        calls.append((recipe, steps, start, model, record))
+        return model, record
+
+    def observe_ask(model, name):
+        request = ask(model, name)
+        requests.append(request)
+        return request
+
+    monkeypatch.setattr(netlab_topogen, "run", observe_run)
+    monkeypatch.setattr(netlab_model, "ask", observe_ask)
     exec(compile(script, str(page), "exec"), {})
     assert capsys.readouterr().out == expected_output
 
@@ -79,3 +97,35 @@ def test_docs_shared_duct(tmp_path, monkeypatch, capsys):
             if cause
         )
         assert actual == failed
+
+    design_recipe = [{"redesign": {"capacity": 100, "carrier": "bypass"}}]
+    ((_, design_steps, base, separated, _),) = (
+        call for call in calls if call[0] == design_recipe
+    )
+    assert base.sources == (Source("diamond.yaml", source, False, (), ()),)
+    assert write_model(separated) == Path("separated.yaml").read_text(encoding="utf-8")
+
+    continuations = [
+        (call, request)
+        for call, request in zip(calls, requests, strict=True)
+        if "set_scale" in call[0][0]
+    ]
+    for (call, request), scale in zip(continuations, (1, 1.5, 1), strict=True):
+        recipe, _, start, changed, _ = call
+        assert recipe == [{"set_scale": {"scale": scale}}]
+        assert start is separated
+        assert request.model is changed
+        assert request.question == "fit"
+        assert request.scale == scale
+
+    middle, _ = continuations[1]
+    question_recipe, question_steps, _, continued_b, (continued_question,) = middle
+    rebuilt, (_, rebuilt_question) = run(
+        design_recipe + question_recipe,
+        steps=design_steps | question_steps,
+        start=read_model("diamond.yaml"),
+    )
+    assert write_model(rebuilt) == write_model(continued_b)
+    assert rebuilt.sources == continued_b.sources
+    assert rebuilt.places == continued_b.places
+    assert rebuilt_question == continued_question
