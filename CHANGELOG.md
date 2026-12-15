@@ -17,6 +17,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   delays or timers, and identify the map file when replacing geography
   causes a Model refusal.
 
+### Changed
+
+- **Docs**. Extend the [shared-duct example](docs/shared-duct.md) with a
+  follow-up question about offered traffic on the prepared separated design.
+
 ## [0.9.0] - 2026-12-13
 
 **BREAKING** NetLab-TopoGen generates NetLab-Model documents. Build a network

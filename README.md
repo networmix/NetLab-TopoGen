@@ -86,7 +86,9 @@ same 3 km duct, one excavation can cut both paths.
 | Separate route to PoP2 | 100 Gb/s | To PoP1 | 80 Gb/s |
 
 Generate the three models and inspect the failed links in the
-[shared-duct example](https://github.com/networmix/NetLab-TopoGen/blob/v0.9.0/docs/shared-duct.md).
+[shared-duct example](https://github.com/networmix/NetLab-TopoGen/blob/c798c1b6536836fee04c16e50610da367632b4ec/docs/shared-duct.md).
+To change the offered traffic for the same duct cut, vary the `fit` question's
+scale on the prepared separated design.
 
 ## Build a larger model
 
