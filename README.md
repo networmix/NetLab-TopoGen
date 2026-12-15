@@ -104,13 +104,23 @@ runs questions about traffic placement, failures and recovery on those models.
 
 ## Development
 
+To verify the pinned Model revision, use Git and start from the root of this
+checkout without an existing `venv` directory.
+
 ```bash
-git clone https://github.com/networmix/NetLab-TopoGen
-cd NetLab-TopoGen
 python3 -m venv venv
 source venv/bin/activate
-python -m pip install -e '.[dev]'
+python -m pip install -c dev/requirements-ci.txt -e '.[dev]'
 make check-ci
+```
+
+In a reused development environment, pip can keep a previously installed Model
+build with the same version. With that environment active, refresh Model from
+this checkout and check the installed dependencies.
+
+```bash
+python -m pip install --force-reinstall --no-deps -r dev/requirements-ci.txt &&
+python -m pip check
 ```
 
 Set `TOPOGEN_CENSUS_DATA` to the directory holding the
