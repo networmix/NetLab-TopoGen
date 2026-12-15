@@ -5,6 +5,18 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Fixed
+
+- **Length units**. Use resolved length units for geography imports,
+  Census generation, site-link metrics and gravity and hose distances.
+- **Geography**. Preserve measured Census lengths when joining road pieces
+  and converting units. Validate the minimum of two metros before GIS
+  processing. Require matching time units when a map declares physical
+  delays or timers, and identify the map file when replacing geography
+  causes a Model refusal.
+
 ## [0.9.0] - 2026-12-13
 
 **BREAKING** NetLab-TopoGen generates NetLab-Model documents. Build a network

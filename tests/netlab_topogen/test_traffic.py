@@ -605,13 +605,19 @@ def test_hose_never_fits_same_metro_pairs_with_room_on_other_peers():
 
 
 @pytest.mark.parametrize("model", ["gravity", "hose"])
-def test_distance_and_rounding_use_model_units(model):
+@pytest.mark.parametrize("alias", [False, True])
+def test_distance_and_rounding_use_model_units(model, alias):
     start = site_model("AB", [(0, 0), (100050, 0)])
     for length, rate, distance, scale in (
         ("km", "Gb/s", 101, 1),
         ("m", "Mb/s", 100050, 1000),
     ):
-        start["units"] = {"length": length, "rate": rate}
+        start["vars"] = {"distance_unit": length, "bandwidth_unit": rate}
+        start["units"] = (
+            {"length": "$distance_unit", "rate": "$bandwidth_unit"}
+            if alias
+            else {"length": length, "rate": rate}
+        )
         doc, _ = generate(
             start,
             power("AB", 1),

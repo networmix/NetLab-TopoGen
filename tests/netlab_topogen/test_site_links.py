@@ -185,6 +185,7 @@ def two_places(length1, length2=None):
     [
         ("km", 30, 0.125, 30.125, 31),
         ("m", 30000, 125, 30125, 31),
+        ("$metres", 1500, 0, 1500, 2),
         ("km", 0, 0, 0, 1),
         ("km", 30, 1, 31, 31),
         # 1000 + 10**-15 metres is above 1 km, though a float sum loses the access length.
@@ -199,7 +200,9 @@ def test_corridor_metric_rounds_effective_length_in_km(
     model, _ = run(
         [{"sites": {"pops": 1, "dc_at": []}}, STEP],
         steps=STEPS,
-        start=build_model({"physical": physical, "units": {"length": unit}}),
+        start=build_model(
+            {"physical": physical, "units": {"length": unit}, "vars": {"metres": "m"}}
+        ),
     )
     document = model_document(model)
     assert rows(model) == {

@@ -3,6 +3,7 @@
 from copy import deepcopy
 from fractions import Fraction
 from hashlib import sha256
+from json import dumps
 from pathlib import Path
 
 import pytest
@@ -386,6 +387,8 @@ def test_geography_rejects_physical_records_outside_its_contract(
         (b"", {}),
         (b"units: {length: km}\n", {}),
         (b"", {"units": {"length": "km"}}),
+        (b"", {"units": {"length": "$u"}, "vars": {"u": "km"}}),
+        (b"units: {length: m}\n", {"units": {"length": "$u"}, "vars": {"u": "m"}}),
         (
             b"units: {length: m, rate: Gb/s}\n",
             {"units": {"length": "m", "rate": "Mb/s"}},
@@ -415,6 +418,12 @@ def test_geography_accepts_matching_effective_length_units(
         (b"units: {length: m}\n", {}, "m", "km"),
         (b"", {"units": {"length": "m"}}, "km", "m"),
         (b"units: {length: km}\n", {"units": {"length": "m"}}, "km", "m"),
+        (
+            b"units: {length: km}\n",
+            {"units": {"length": "$u"}, "vars": {"u": "m"}},
+            "km",
+            "m",
+        ),
         (b"units: {rate: Gb/s}\n", {"units": {"length": "m"}}, "km", "m"),
         (b"units: {length: m}\n", {"units": {"rate": "Mb/s"}}, "m", "km"),
     ],
@@ -433,6 +442,88 @@ def test_geography_refuses_different_effective_length_units(
         f"from recipe length unit {recipe_unit!r}"
     )
     assert error.value.__notes__ == ["recipe[0]['geography']"]
+
+
+@pytest.mark.parametrize(
+    ("field", "value"),
+    [
+        ("time_to_failure", {"mean": 250, "distribution": "constant"}),
+        ("time_to_repair", {"mean": 2**63 + 3, "distribution": "constant"}),
+        ("mitigation_time", "never"),
+        ("delay", 2**63 + 1),
+        ("delay", 0),
+        ("delay_per_length", 0.005),
+    ],
+)
+@pytest.mark.parametrize("inactive", [False, True])
+def test_geography_time_units_preserve_physical_declarations(
+    tmp_path, field, value, inactive
+):
+    path = tmp_path / "timed.geo.yaml"
+    carrier = {
+        "ends": ["A", "B"],
+        "length": 1,
+        "attrs": {"kind": "segment"},
+        field: value,
+    }
+    if inactive:
+        carrier["count"] = 0
+    physical = {"holder": {"physical": {"A": {}, "B": {}, "cable": carrier}}}
+
+    def save(units):
+        path.write_text(dumps({"units": units, "physical": physical}), encoding="utf-8")
+
+    save({"time": "ms"})
+    matching, _ = load(
+        path, start={"units": {"time": "$time_unit"}, "vars": {"time_unit": "ms"}}
+    )
+    assert model_document(matching)["physical"] == physical
+    assert ("holder/cable" in matching.physical.addresses) == (not inactive)
+    with pytest.raises(ValueError) as error:
+        load(path)
+    assert str(error.value) == (
+        f"{path}: geography time unit 'ms' differs from recipe time unit 's'"
+    )
+
+    save({})
+    matching, _ = load(path, start={"units": {"time": "s"}})
+    assert model_document(matching)["physical"] == physical
+    with pytest.raises(ValueError) as error:
+        load(path, start={"units": {"time": "ms"}})
+    assert str(error.value) == (
+        f"{path}: geography time unit 's' differs from recipe time unit 'ms'"
+    )
+
+
+def test_geography_metadata_does_not_require_matching_time_units(tmp_path):
+    path = tmp_path / "metadata.geo.yaml"
+    physical = {"A": {"attrs": {"delay": 250, "time_to_failure": {"mean": 1}}}}
+    path.write_text(
+        dumps({"units": {"time": "ms"}, "physical": physical}), encoding="utf-8"
+    )
+    model, _ = load(path)
+    assert model_document(model) == {"physical": physical}
+
+
+def test_geography_preserves_merge_refusal_and_names_the_file(tmp_path):
+    path = tmp_path / "replacement.geo.yaml"
+    start = {
+        "physical": {"B": {}},
+        "network": {"nodes": {"office": {"location": "B"}}},
+    }
+    path.write_text("physical: {A: {}, B: {}}", encoding="utf-8")
+    matching, _ = load(path, start=start)
+    assert matching.nodes.column("location").decode([0]) == ["B"]
+
+    path.write_text("physical: {A: {}}", encoding="utf-8")
+    with pytest.raises(Refused) as error:
+        load(path, start=start)
+    assert "'B' names no record" in str(error.value)
+    assert "/network/nodes/office/location" in str(error.value)
+    assert error.value.__notes__ == [
+        f"geography file: {path}",
+        "recipe[0]['geography']",
+    ]
 
 
 def test_geography_accepts_zero_and_yaml_exponent_in_measured_segments(tmp_path):

@@ -2,6 +2,7 @@
 
 import sys
 from copy import deepcopy
+from fractions import Fraction
 from hashlib import sha256
 from math import atan, degrees, dist, sinh
 from pathlib import Path
@@ -292,6 +293,27 @@ def test_census_marks_carriers_with_an_end_in_a_metro_circle():
     )
 
 
+def test_census_scales_access_lengths_and_radii_exactly():
+    a, junction, b = (0.0, 0.0), (0.0, 8140.0), (20000.0, 8140.0)
+    graph = nx.Graph()
+    graph.add_edge(a, junction, edge_type="metro_anchor", length=8.14)
+    graph.add_edge(junction, b, segment_id="road", length=20.0)
+    metros = [
+        MetroCluster("1", "a", "a", 1, a, 8.14),
+        MetroCluster("2", "b", "b", 1, b, 0),
+    ]
+    path = CorridorPath(
+        [(a, junction), (junction, b)], ["road"], 28.14, [a, junction, b]
+    )
+    physical = _physical(
+        graph, metros, {("1", "2", 0): path}, "EPSG:5070", units_per_kilometre=1000
+    )
+    access, road = physical["corridor-1-2-0"]["segments"]
+    assert physical[access]["length"] == 8140
+    assert physical["metro-a-1"]["attrs"]["radius"] == 8140
+    assert physical[road]["attrs"]["metros"] == ["metro-a-1", "metro-b-2"]
+
+
 def test_census_lists_every_metro_around_a_carrier_in_name_order(fork_archives):
     physical = generated_physical(fork_archives[0])
     a, b, c = "metro-a-010", "metro-b-005", "metro-c-030"
@@ -404,6 +426,14 @@ def test_census_document_bytes_ignore_discovery_order(fork_archives, monkeypatch
         ),
         ({"corridors": {"k_nearest": 0}}, "settings.corridors.k_nearest: 0 is less"),
         (
+            {"clustering": {"metro_clusters": 0}},
+            r"settings.clustering.metro_clusters: 0 is less than the minimum of 2",
+        ),
+        (
+            {"clustering": {"metro_clusters": 1}},
+            r"settings.clustering.metro_clusters: 1 is less than the minimum of 2",
+        ),
+        (
             {"highway_processing": {"snap_precision": 0}},
             r"settings.highway_processing.snap_precision: 0 is less than or equal",
         ),
@@ -449,7 +479,10 @@ def test_census_integer_controls_require_integers(
     assert generated_physical(archives, settings={section: {setting: valid}})
 
 
-def test_census_rescales_settings_and_output_in_model_length_units(road_archives):
+@pytest.mark.parametrize("alias", [False, True])
+def test_census_rescales_settings_and_output_in_model_length_units(
+    road_archives, alias
+):
     a, b, c = (0, 0), (100, 20), (200, 0)
     archives = road_archives({"A": a, "B": b, "C": c}, [[a, (100, 0), c]])
     settings = {
@@ -466,7 +499,9 @@ def test_census_rescales_settings_and_output_in_model_length_units(road_archives
     metres = model_document(
         generate(
             archives,
-            start={"units": {"length": "m"}},
+            start={"units": {"length": "$u"}, "vars": {"u": "m"}}
+            if alias
+            else {"units": {"length": "m"}},
             settings={
                 group: {
                     name: value
@@ -496,6 +531,86 @@ def test_census_rescales_settings_and_output_in_model_length_units(road_archives
         if "radius" in expected.get("attrs", {}):
             expected["attrs"]["radius"] *= 1000
         assert place == expected
+
+
+@pytest.mark.parametrize(
+    ("unit", "start"),
+    [
+        ("km", {}),
+        ("m", {"units": {"length": "m"}}),
+        ("m", {"units": {"length": "$measure"}, "vars": {"measure": "m"}}),
+    ],
+)
+@pytest.mark.parametrize(
+    ("vertices", "branch", "snap", "km_lengths", "metre_lengths", "total_km", "metric"),
+    [
+        ([0, 1860, 10000], True, None, [1.86, 8.14], [1860, 8140], 10, 10),
+        ([0, 330, 890, 1000], False, None, [1], [1000], 1, 1),
+        (
+            [0, 1000.0004],
+            False,
+            {"km": 0.0000001, "m": 0.0001},
+            [1.0000004],
+            [1000.0004],
+            Fraction(2500001, 2500000),
+            2,
+        ),
+    ],
+)
+def test_census_exact_lengths_and_link_metrics(
+    road_archives,
+    tmp_path,
+    unit,
+    start,
+    vertices,
+    branch,
+    snap,
+    km_lengths,
+    metre_lengths,
+    total_km,
+    metric,
+):
+    a, b = (vertices[0], 0), (vertices[-1], 0)
+    roads = [[(x, 0) for x in vertices]]
+    if branch:
+        middle = vertices[1]
+        roads.append([(middle, 0), (middle, 50)])
+    archives = road_archives({"A": a, "B": b}, roads)
+    settings = {"clustering": {"metro_clusters": 2, "coordinate_precision": 6}}
+    if snap is not None:
+        settings["highway_processing"] = {"snap_precision": snap[unit]}
+    census, _ = generate(archives, start=start, settings=settings)
+    physical = model_document(census)["physical"]
+    (name,) = (key for key, row in physical.items() if "segments" in row)
+    assert sorted(physical[part]["length"] for part in physical[name]["segments"]) == (
+        metre_lengths if unit == "m" else km_lengths
+    )
+    saved = tmp_path / "resolved.geo.yaml"
+    saved.write_text(
+        write_model(build_model({"units": {"length": unit}, "physical": physical})),
+        encoding="utf-8",
+    )
+    built, _ = run(
+        [
+            {"geo": {"file": saved}},
+            {"sites": {"pops": 1, "dc_at": []}},
+            {
+                "site_links": {
+                    "intra_metro": 1,
+                    "dc_to_pop": 1,
+                    "inter_metro_corridor": 1,
+                }
+            },
+        ],
+        start=build_model(start),
+        steps={"geo": geography, "sites": sites, "site_links": site_links},
+    )
+    assert built.physical.effective("length").value.decode(
+        built.physical.rows(name)
+    ) == [total_km * (1000 if unit == "m" else 1)]
+    assert built.links.effective("metric").value.decode(range(len(built.links))) == [
+        metric
+    ]
 
 
 def test_census_distance_limits_leave_the_metros_connected(fork_archives):

@@ -7,9 +7,13 @@ US Census archives. Pass the result to the [site and link steps](recipes.md#gene
 
 The `geography` step loads a NetLab-Model YAML document containing
 `physical` and optionally `units`. It replaces only `physical` in the
-recipe's model. The length units must agree. On either side, leaving out
-`units.length` means kilometres (`km`). The step refuses a mismatch and
-reports both units. A refusal identifies the input file.
+recipe's model. The effective length units must agree. On either side, leaving out
+`units.length` means kilometres (`km`). If any physical record declares
+`delay`, `delay_per_length`, `time_to_failure`, `time_to_repair` or
+`mitigation_time`, the effective time units must also agree. Leaving out
+`units.time` means seconds (`s`). A unit mismatch identifies both units
+and the input file. If replacing `physical` leaves a recipe reference
+unresolved, the refusal names the reference and the geography file.
 
 Tag city places with `attrs.kind: metro`. Road junctions are places without
 that tag. A corridor lists its chain of carriers under `segments`. Give each
@@ -86,8 +90,9 @@ and replaces `physical`. Distances, lengths and radii use `units.length`
 from the recipe's model, which defaults to kilometres. The recipe record
 identifies each input archive by its bytes.
 When starting from an empty model, save the returned model with `write_model`
-and reuse it with `geography`. If your model also has other sections, save
-only `physical` and `units` for this step.
+and reuse it with `geography`. To extract geography from a larger recipe,
+save the generated `physical` section with its resolved length unit written
+as `m` or `km`. You may omit `units.length` for kilometres.
 This example builds the corridor between Nashville and New Orleans.
 
 ```python
@@ -169,6 +174,9 @@ The step builds the corridor network in four stages.
 4. **Routes.** Each pair gets up to `corridors.k_paths` available routes,
    one by default. It orders simple paths by the sum of their unrounded
    edge lengths, including access fibres. Each path becomes a corridor.
+   For export, the step adds the decimal lengths of a contracted road's
+   measured pieces and converts the sum to the model's length unit before
+   rounding to a stored number.
 
 The result is one connected corridor network. With three or more metros it
 stays connected when any one corridor is lost. Two metros select one pair.

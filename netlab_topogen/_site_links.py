@@ -77,7 +77,7 @@ def _generate_site_links(
     existing = cast(dict[str, object], network.get("links", {}))
     links: dict[str, object] = {}
     physical = cast(dict[str, object], document["physical"])
-    units_per_km = _units_per_kilometre(document)
+    units_per_km = _units_per_kilometre(model)
 
     def add(
         kind: str, a: str, b: str, via: str, length: Number, *, corridor: bool = False
