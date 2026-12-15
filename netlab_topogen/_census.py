@@ -1,4 +1,4 @@
-"""Generate a geography recipe document from local Census archives."""
+"""Generate model geography from local Census archives."""
 
 from __future__ import annotations
 
@@ -66,7 +66,8 @@ def _physical(
     for metro in sorted(metros, key=lambda metro: metro.metro_id):
         name = f"metro-{metro.name}-{metro.metro_id}"
         metro_names[metro.metro_id] = places[metro.coordinates] = name
-        radius_m = float(metro.radius) * 1000
+        radius = decimal(float(metro.radius))
+        radius_m = float(radius * 1000)
         circles.append((name, metro.coordinates, radius_m * radius_m))
         lon, lat = geographic.transform(*metro.coordinates, errcheck=True)
         physical[name] = {
@@ -74,7 +75,7 @@ def _physical(
                 "kind": "metro",
                 "lat": lat,
                 "lon": lon,
-                "radius": float(metro.radius * units_per_kilometre),
+                "radius": float(radius * units_per_kilometre),
             }
         }
     used_edges = {
@@ -105,9 +106,13 @@ def _physical(
         attrs: dict[str, object] = {"kind": kind}
         if metros_around := sorted(within[u] | within[v]):
             attrs["metros"] = metros_around
+        if "length_parts" in edge:
+            length = sum(decimal(float(part)) for part in edge["length_parts"])
+        else:
+            length = decimal(float(edge["length"]))
         physical[name] = {
             "ends": [places[u], places[v]],
-            "length": float(edge["length"] * units_per_kilometre),
+            "length": float(length * units_per_kilometre),
             "attrs": attrs,
         }
         carriers[u, v] = carriers[v, u] = name
@@ -130,7 +135,7 @@ def _generate_geography(
     settings: dict[str, dict[str, Any]] | None = None,
 ) -> Model:
     document = model_document(model)
-    units_per_kilometre = _units_per_kilometre(document)
+    units_per_kilometre = _units_per_kilometre(model)
     try:
         from jsonschema import ValidationError
 

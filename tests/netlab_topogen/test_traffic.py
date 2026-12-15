@@ -605,13 +605,19 @@ def test_hose_never_fits_same_metro_pairs_with_room_on_other_peers():
 
 
 @pytest.mark.parametrize("model", ["gravity", "hose"])
-def test_distance_and_rounding_use_model_units(model):
+@pytest.mark.parametrize("alias", [False, True])
+def test_distance_and_rounding_use_model_units(model, alias):
     start = site_model("AB", [(0, 0), (100050, 0)])
     for length, rate, distance, scale in (
         ("km", "Gb/s", 101, 1),
         ("m", "Mb/s", 100050, 1000),
     ):
-        start["units"] = {"length": length, "rate": rate}
+        start["vars"] = {"distance_unit": length, "bandwidth_unit": rate}
+        start["units"] = (
+            {"length": "$distance_unit", "rate": "$bandwidth_unit"}
+            if alias
+            else {"length": length, "rate": rate}
+        )
         doc, _ = generate(
             start,
             power("AB", 1),
@@ -690,7 +696,7 @@ def test_three_equal_dc_margins_fix_every_directed_hose_demand(seed):
     }
 
 
-# Bidirectional rows from the address-ordered reference in TopoGen 7e003a5.
+# Seeded bidirectional rates in DC address order.
 # Each tuple stores the pair, distance, and rates for priorities 0 and 2.
 SEEDED_DRAWS = {
     ("gravity", 11): (
@@ -909,16 +915,16 @@ def test_frozen_matrix_reads_only_the_hashed_snapshot(tmp_path, monkeypatch):
     assert captured == [saved]
 
 
-def test_readme_traffic_example(tmp_path, monkeypatch):
+def test_docs_traffic_example(tmp_path, monkeypatch):
     section = (
-        (ROOT / "README.md")
+        (ROOT / "docs" / "recipes.md")
         .read_text(encoding="utf-8")
-        .split("### Generate or replay traffic\n", 1)[1]
+        .split("## Generate or replay traffic\n", 1)[1]
     )
     code = section.split("```python\n", 1)[1].split("\n```", 1)[0]
     monkeypatch.chdir(tmp_path)
     namespace = {}
-    exec(compile(code, str(ROOT / "README.md"), "exec"), namespace)
+    exec(compile(code, str(ROOT / "docs" / "recipes.md"), "exec"), namespace)
     assert sum(r["rate"] for r in matrix(model_document(namespace["model"]))) == 600
     assert (
         yaml.safe_load((tmp_path / "matrix.yaml").read_text())["demands"]

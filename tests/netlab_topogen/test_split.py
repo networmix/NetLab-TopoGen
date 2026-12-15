@@ -98,7 +98,7 @@ def test_split_refuses_duplicate_wire_names():
 def test_split_refuses_a_bare_string_in_place_of_wire_names(wire_names):
     assert split_capacity(11, ["w01"]) == {"w01": 11}
     with pytest.raises(
-        TypeError, match="^wire_names must be a sequence of names, not a string$"
+        TypeError, match="^wire_names must be an iterable other than str or bytes$"
     ):
         split_capacity(11, wire_names)
 
@@ -156,8 +156,8 @@ def test_split_keeps_wide_integer_exact():
     }
 
 
-def test_readme_split_example():
-    readme = Path(__file__).resolve().parents[2] / "README.md"
-    section = readme.read_text(encoding="utf-8").split("### Split a wire budget", 1)[1]
+def test_docs_split_example():
+    page = Path(__file__).resolve().parents[2] / "docs" / "recipes.md"
+    section = page.read_text(encoding="utf-8").split("## Split a wire budget", 1)[1]
     example = section.split("```python\n", 1)[1].split("```", 1)[0]
-    exec(compile(example, str(readme), "exec"), {})
+    exec(compile(example, str(page), "exec"), {})

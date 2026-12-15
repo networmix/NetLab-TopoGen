@@ -76,6 +76,11 @@ def _contract_degree2_chains(
             geometry=path,
             segment_id=segment_id,
         )
+        if len(steps) > 1:
+            # Keep the measured operands for export and the existing sum for routing.
+            result[path[0]][path[-1]]["length_parts"] = [
+                step["length"] for step in steps
+            ]
 
     for (start, end), paths in sorted(chains.items()):
         for path in paths:

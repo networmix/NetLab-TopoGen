@@ -5,47 +5,109 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## [0.9.0.dev1] (Unreleased)
+## [Unreleased]
 
-### Added
+### Fixed
 
-- **Recipes**: `run` and its steps take and return built NetLab-Model models. Recipes can share a starting model without rebuilding it.
-- **Recipes**: Use `netlab_topogen.split_capacity` to divide each direction's link budget among its wires in whole units, assigning any remainder by wire name and refusing fractional budgets.
-- **Geography**: Generate a model document from local Census archives with `geography_from_census` and reuse it with `geography`. The Census step also records each metro's ring radius. Both steps distinguish cities, highway segments and metro access fibres. A corridor's length includes access fibres, but highway cuts select only segments.
-- **Geography**: The Census step lists in `attrs.metros` the metros whose circle holds either end of each highway segment or access fibre, so a failure law can leave metro roads out with an ordinary selector.
-- **Geography**: Load places, tagged highway segments and corridors with the `geography` recipe step. It checks that the file and recipe use the same length unit.
-- **Sites**: Generate PoPs and explicitly placed data centres with the `sites` recipe step. Each site has its own same-named physical place inside the metro.
-- **Site links**: Connect PoPs and data centres with `site_links`, using positive recipe capacities and stable, endpoint-based names. Local cables follow metro ring arcs. All link metrics round the effective carrier length in kilometres up, with a minimum of 1.
-- **Sites**: Generate PoPs and explicitly placed data centres at tagged, named metro places with the `sites` recipe step, without writing links. A metro named twice in `dc_at` is refused.
-- **Traffic**: Generate uniform, gravity or hose demands with the `traffic` recipe step, or restore a matrix from a saved model. Seeded generation uses DC address order. Gravity and hose read metro centres without using route lengths.
-- **Sizing**: Provision plain site links from directed traffic with the `sizing` recipe step. Without an explicit quantum, fractional requirements round up to a whole model unit before wiring.
-- **Site blueprints**: Load SingleRouter, Clos, Dragonfly and CustomG4 site designs from the packaged NetLab-Model library, with device roles, edge devices, fabric links and their optics.
-- **Wiring**: Use the `wiring` recipe step to attach site designs and pair their edge devices. Each named site link becomes a holder whose wires keep its kind, carrier and exact budget in each direction.
-- **Equipment**: Use the `equipment` recipe step to assign platforms by device role and fit optics to each end of a site wire without changing the wiring or fabric optics.
-- **Ports**: Use the `ports` recipe step to write city and corridor port circuits and assign ports to line cards in wire-name order. The step refuses link rules matching on `via` or `via.*` that reach a rewritten wire before or after its carrier changes.
-- **Model recipes**: The final build-record entry includes `failure_pools` with the failure-law counts and total highway segment length. The returned model is unchanged.
+- **Length units**. Use resolved length units for geography imports,
+  Census generation, site-link metrics and gravity and hose distances.
+- **Geography**. Preserve measured Census lengths when joining road pieces
+  and converting units. Validate the minimum of two metros before GIS
+  processing. Require matching time units when a map declares physical
+  delays or timers, and identify the map file when replacing geography
+  causes a Model refusal.
 
 ### Changed
 
-- **BREAKING**: **Geography**: Census corridors follow a new rule. Metros attach to the connected piece of the road network with the most road length. Each metro proposes its `k_nearest` nearest metros, and further pairs are added in order of road distance until all metros are connected and, with three or more metros, the loss of any one corridor leaves them connected. With no settings, the national archives give 30 metros and 58 corridors.
-- **BREAKING**: **Geography**: Census settings for distances and radii use `units.length`, as do generated carrier lengths and metro radii. `snap_precision` defaults to 0.01 km or 10 m. `max_edge` and `max_corridor_distance` only constrain proposed nearest neighbours and have no limit by default. Ambiguous nearest road vertices and shared metro anchors are refused.
-- **BREAKING**: **Traffic**: Generation uses `dc_power`, `rate_per_power`, `rounding`, `min_distance` and `matrix`. Power is in watts. Rates and rate increments use the model's rate unit, and distances and `attrs.euclidean_distance` use the model's length unit. Hose and gravity both exclude same-metro pairs when requested. Hose refuses infeasible margins.
-- **BREAKING**: **Ports**: Component `attrs.ports` and `attrs.slots` set per-unit limits. Line cards require an explicit `ports_per_card` layout. The built-in CoreRouter 16-slot limit and default 32-port card layout are removed.
-- **BREAKING**: **Recipes**: Entry errors include a structured `RecipePosition` and identify the entry's index in diagnostic notes.
-- **Command**: The Census settings reader refuses duplicate keys with file positions.
-- **Recipes**: Read captured model files directly with NetLab-Model, keeping their original source locations. Build records hash the canonical written YAML.
-- **Model recipes**: Read model lengths, rates and capacities as written decimals. Calculate traffic offers, shares and pair rounding from decimal recipe settings without intermediate floating-point rounding.
-- **Dependencies**: Install the `geography` extra to generate from Census ZIP files. Reading a frozen geography needs only the base installation.
-- **Dependencies**: Require NetLab-Model 0.3 (`netlab-model>=0.3.0.dev1,<0.4`). Neither analysis engine is installed by TopoGen.
-- **Bandwidth resolution**: The solver refuses a positive generated capacity below the fixed quantum, including after a circuit cut. Set a finer `units.resolution` as indicated in the refusal.
-- **Dependencies**: The `geography` extra no longer installs `contextily`.
+- **Docs**. Extend the [shared-duct example](docs/shared-duct.md) with a
+  follow-up question about offered traffic on the prepared separated design.
+
+## [0.9.0] - 2026-12-13
+
+**BREAKING** NetLab-TopoGen generates NetLab-Model documents. Build a network
+with [Python recipes](docs/recipes.md#model-recipes). The command line generates
+the geography that a recipe can read.
+
+### Changed
+
+- **BREAKING — Command**. `netlab-topogen generate` takes `--uac-polygons`,
+  `--tiger-roads` and `--conus-boundary` for the Census ZIP files. Use
+  `--settings FILE` for optional geography settings. The required `-o FILE`
+  names a YAML model file. Output directories, graph JSON and image previews
+  are no longer supported.
+- **BREAKING — Dependencies**. TopoGen requires `netlab-model>=0.3.0,<0.4`
+  and NumPy. Install `netlab-topogen[geography]` to generate Census geography
+  or gravity and hose traffic. Reading saved geography needs only the base
+  package. TopoGen no longer installs NetGraph, Matplotlib or Contextily.
+- **BREAKING — Length units**. Use `snap_precision`, `max_edge`,
+  `max_corridor_distance`, `max_metro_highway_distance` and `max_uac_radius`
+  without the old unit suffixes. They use `units.length`, as do carrier
+  lengths and metro radii. The default grid spacing is 0.01 km or 10 m.
+- **BREAKING — Corridors**. Metros attach to the connected road network with
+  the most road length. Ties for the nearest vertex and shared metro anchors
+  are refused. Distance limits apply only to proposed nearest neighbours
+  and default to no limit. TopoGen adds pairs in road-distance order until
+  all metros are connected and, with at least three metros, removing any
+  one corridor leaves them connected. A shared segment can still take down
+  several corridors.
+- **BREAKING — Traffic**. Supply `dc_power` in watts and `rate_per_power`
+  in model rate units per watt. Use `matrix` to name a demand set.
+  `rounding` uses the rate unit. `min_distance` and `attrs.euclidean_distance`
+  use the length unit. Gravity and hose can exclude same-metro pairs.
+  Hose refuses infeasible margins.
+- **BREAKING — Ports**. Set per-unit limits with component `attrs.ports`
+  and `attrs.slots`. Declare line-card layouts in `ports_per_card`. There
+  is no implicit 16-slot router or 32-port card layout.
+
+### Added
+
+- **Recipes**. `netlab_topogen.run` passes a validated model between named
+  steps and returns the final model and a build record. Reuse a model with
+  `start=`. An error in a step identifies its entry with `RecipePosition`.
+- **Build records**. Each entry includes SHA-256 digests of the written
+  input and output models and any input files. The final entry reports
+  `failure_pools`, including total highway segment length. A missing segment
+  length is reported at that entry.
+- **Geography**. `geography_from_census` generates reusable geography.
+  `geography` reads it and checks the length unit. Access fibres contribute
+  to corridor length. Highway cuts can select segments alone and use
+  `attrs.metros` to exclude carriers with an endpoint inside a metro circle.
+- **Sites**. `sites` creates PoPs and data centres at named metro places.
+  Each site has its own physical location. `site_links` connects them with
+  local cables along ring arcs and inter-metro links over corridors. Metrics
+  round carrier lengths in kilometres up to an integer, with a minimum of 1.
+- **Traffic**. `traffic` generates uniform, gravity or hose demands in DC
+  address order, or restores demands from a saved model.
+- **Sizing**. `sizing` provisions site links from directed traffic before
+  wiring. Without an explicit quantum, it rounds fractional requirements
+  up to a whole model rate unit.
+- **Wiring**. `wiring` applies site blueprints and pairs their edge devices.
+  The packaged designs are `single_router`, `clos_l16_s4`, `dragonfly_a3_h2_g7`,
+  `dragonfly_custom_g4` and `dc_region`. Each site link holds its wires.
+  `split_capacity` divides each direction's budget into whole units, assigns
+  the remainder in wire-name order and refuses fractional budgets.
+- **Equipment**. `equipment` assigns platforms by device role and fits optics
+  at both ends of each site wire. Fabric optics stay unchanged.
+- **Ports**. `ports` creates city and corridor port circuits and fills line
+  cards in wire-name order. It refuses rules matching on `via` or `via.*`
+  that reach a rewritten wire before or after its carrier changes.
 
 ### Removed
 
-- **BREAKING**: **Command**: Remove `netlab-topogen info`, `netlab-topogen build`, `build.sh` and the scenario configuration file. `netlab-topogen generate` takes `--uac-polygons`, `--tiger-roads`, `--conus-boundary`, optional `--settings FILE`, and `-o` and writes model geography.
-- **BREAKING**: **Geography**: Remove the settings `min_edge_length_km`, `filter_largest_component`, `require_connected` and `min_largest_component_fraction`. Short road edges stay in the road network, metros always attach to its largest piece, and the corridor network is always connected.
-- **BREAKING**: **Python API**: Remove `netlab_topogen.scenario`, `.validation`, `.library`, `.visualization`, `.blueprint_viz`, `.context`, `netlab_topogen.config.TopologyConfig`, and `build_integrated_graph`, `save_to_json`, `load_from_json`, `assign_risk_groups` and `extract_corridor_graph`. Build models with `netlab_topogen.run`.
-- **BREAKING**: **Python API**: Remove the public modules `netlab_topogen.config`, `.corridors`, `.geo_utils`, `.highway_graph`, `.integrated_graph`, `.log_config`, `.metro_clusters`, `.naming`, `.numeric` and `.roles`. The remaining helpers are internal. Remove the `wiring` split option.
+- **BREAKING — Scenarios**. The NetGraph scenario generator, its configuration
+  file, `build.sh`, `netlab-topogen info` and `netlab-topogen build` are gone.
+- **BREAKING — Geography**. Remove `min_edge_length_km`, `filter_largest_component`,
+  `require_connected`, `min_largest_component_fraction` and `risk_groups`
+  from settings. Short road edges are retained when their snapped ends differ.
+- **BREAKING — Python API**. Removed `TopologyConfig`, `RunContext`,
+  `build_integrated_graph`, `save_to_json`, `load_from_json`,
+  `assign_risk_groups` and `extract_corridor_graph`. Import recipe steps
+  directly from `netlab_topogen`.
+- **BREAKING — Modules**. Removed `netlab_topogen.scenario`, `.validation`,
+  `.context`, `.visualization`, `.blueprint_viz`, `.library`, `.blueprints_lib`,
+  `.components_lib`, `.failure_policies_lib`, `.workflows_lib` and `.log_config`.
+  The configuration, corridor, graph, geography, naming, numerical and role
+  helpers are internal.
 
 ## [0.7.0] - 2026-11-04
 

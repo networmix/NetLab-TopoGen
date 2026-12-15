@@ -507,7 +507,6 @@ def _matrix(
 
 def _generate(
     network: Model,
-    document: dict[str, object],
     *,
     model: str,
     seed: int,
@@ -563,7 +562,7 @@ def _generate(
         return {}
     dcs = _metro_dcs(network, dcs)
     xy = _coordinates(network, dcs, project, precision)
-    units_per_kilometre = _units_per_kilometre(document)
+    units_per_kilometre = _units_per_kilometre(network)
     minimum = g.min_distance if model == "gravity" else h.min_distance
     distances = _distances(
         xy, Fraction(1) if minimum is None else decimal(minimum) / units_per_kilometre
@@ -602,9 +601,7 @@ def _generate(
 def _traffic(model: Model, /, *, file: Model | None = None, **parameters) -> Model:
     document = cast(dict[str, object], model_document(model))
     if file is None:
-        return build_model(
-            {**document, "demands": _generate(model, document, **parameters)}
-        )
+        return build_model({**document, "demands": _generate(model, **parameters)})
     saved = model_document(file)
     (source,) = file.sources
     if "demands" not in saved:

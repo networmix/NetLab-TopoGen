@@ -15,7 +15,16 @@ from netlab_model import (
     write_model,
 )
 
-from netlab_topogen import Step, equipment, ports, run, site_links, sites, wiring
+from netlab_topogen import (
+    RecipePosition,
+    Step,
+    equipment,
+    ports,
+    run,
+    site_links,
+    sites,
+    wiring,
+)
 from tests.netlab_topogen.test_ports import _stub
 from tests.netlab_topogen.test_site_blueprints import CLOS, CUSTOM, DRAGONFLY, SINGLE
 from tests.netlab_topogen.test_sites import TOY
@@ -228,17 +237,35 @@ def test_segment_length_excludes_access_and_sums_written_decimals():
     assert model_document(model) == start
 
 
-def test_segment_without_length_names_the_pool_and_carrier():
-    start = {
+def _segment_document():
+    return {
         "physical": {
             "A": {},
             "B": {},
             "ab": {"ends": ["A", "B"], "attrs.kind": "segment"},
         }
     }
-    model = build_model(start)
-    with pytest.raises(ValueError, match=r"^segment pool: 'ab' needs a length$"):
-        run([{"keep": {}}], steps=KEEP, start=model)
+
+
+def test_missing_segment_length_identifies_the_final_recipe_entry():
+    with pytest.raises(ValueError) as caught:
+        run(
+            [{"first": {}}, {"keep": {}}],
+            steps={"first": KEEP["keep"], **KEEP},
+            start=build_model(_segment_document()),
+        )
+    assert caught.value.args == ("segment pool: 'ab' needs a length",)
+    assert caught.value.recipe_position == RecipePosition(1, "keep")
+    assert caught.value.__notes__ == ["recipe[1]['keep']"]
+
+
+def test_segment_without_length_names_the_pool_and_carrier():
+    start = _segment_document()
+    with pytest.raises(ValueError) as caught:
+        run([{"keep": {}}], steps=KEEP, start=build_model(start))
+    assert caught.value.args == ("segment pool: 'ab' needs a length",)
+    assert caught.value.recipe_position == RecipePosition(0, "keep")
+    assert caught.value.__notes__ == ["recipe[0]['keep']"]
     start["physical"]["ab"]["length"] = 0
     _, (entry,) = run([{"keep": {}}], steps=KEEP, start=build_model(start))
     _expect_pools(

@@ -64,7 +64,7 @@ dev:
 		$(VENV_BIN)/python -m pip install -U pip setuptools wheel; \
 	fi
 	@echo "📦 Installing dev dependencies..."
-	@$(VENV_BIN)/python -m pip install -e .'[dev]'
+	@$(VENV_BIN)/python -m pip install -c dev/requirements-ci.txt -e .'[dev]'
 	@echo "🔗 Installing pre-commit hooks..."
 	@$(VENV_BIN)/python -m pre_commit install --install-hooks
 	@echo "✅ Dev environment ready. Activate with: source venv/bin/activate"
