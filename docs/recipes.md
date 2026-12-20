@@ -243,9 +243,12 @@ an excess. The two directions split the final pair rate equally. With
 `rounding` omitted or zero, the generator skips this step.
 
 Save a complete generated model with `write_model` to freeze its matrix.
-Use `traffic` with only `file` to copy its `demands` into another model
-with matching endpoint addresses and the same rate unit. Neither the file's
-topology nor its analysis settings are copied.
+Use `traffic` with only `file` to copy the saved `demands` into another model
+with matching endpoint addresses and the same resolved rate unit
+(default `Gb/s`). If the saved demands carry `attrs.euclidean_distance`,
+the resolved length units must also match (default `km`). If the demands
+use variable references, blueprints or `expand`, materialize the matrix first.
+The recipient model's rules apply to the copied demands.
 
 ```python
 from pathlib import Path

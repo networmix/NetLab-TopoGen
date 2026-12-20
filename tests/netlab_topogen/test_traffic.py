@@ -806,7 +806,9 @@ def test_generation_rejects_bad_options(params, error, message):
 
 def test_frozen_matrix_restores_byte_equal_demands_and_records_file_contents(tmp_path):
     empty = site_model()
+    empty["network"]["links"] = {"ab": {"ends": ["A/dc", "B/dc"], "capacity": 10}}
     start, _ = generate(empty, power(mw=20), matrix="outdated")
+    start["network"]["links"]["ab"]["capacity"] = 20
     before = deepcopy(start)
     generated, _ = generate_model(empty, power(mw=1))
     saved = write_model(generated)
@@ -815,9 +817,15 @@ def test_frozen_matrix_restores_byte_equal_demands_and_records_file_contents(tmp
     restored_model, (record,) = run(
         [{"traffic": {"file": path}}], steps=STEPS, start=build_model(start)
     )
-    assert write_model(restored_model).encode() == saved.encode()
+    _, separator, saved_demands = saved.encode().partition(b"\ndemands:\n")
+    assert separator and saved_demands
+    _, separator, restored_demands = (
+        write_model(restored_model).encode().partition(b"\ndemands:\n")
+    )
+    assert separator and restored_demands == saved_demands
     restored = model_document(restored_model)
     assert list(restored["demands"]) == ["default"]
+    assert restored["network"]["links"]["ab"]["capacity"] == 20
     assert start == before and list(start["demands"]) == ["outdated"]
     assert record["input_digests"] == {
         "file": "sha256:" + sha256(saved.encode()).hexdigest()
@@ -887,6 +895,156 @@ def test_frozen_matrix_locates_a_bad_source_file(tmp_path):
         )
     assert str(path) in str(error.value)
     assert error.value.__notes__ == ["recipe[0]['traffic']"]
+
+
+@pytest.mark.parametrize(
+    ("saved_rate", "target_rate", "compatible"),
+    [
+        ((None, None), ("Gb/s", None), True),
+        (("Gb/s", None), (None, None), True),
+        (("Mb/s", "saved"), ("Mb/s", "target"), True),
+        (("Mb/s", "bw"), ("Mb/s", "bw"), True),
+        (("Mb/s", "bw"), ("Mb/s", None), True),
+        (("Mb/s", "bw"), ("Gb/s", "bw"), False),
+        (("Mb/s", None), ("Gb/s", None), False),
+    ],
+)
+def test_frozen_matrix_compares_resolved_rate_units(
+    tmp_path, saved_rate, target_rate, compatible
+):
+    def with_rate(rate, alias):
+        if alias is not None:
+            return {"units": {"rate": "$" + alias}, "vars": {alias: rate}}
+        return {"units": {"rate": rate}} if rate is not None else {}
+
+    start = site_model("AB")
+    row = {"source": "A/dc", "destination": "B/dc", "rate": 1}
+    demands = {"ab": row}
+    donor = build_model(start | with_rate(*saved_rate) | {"demands": demands})
+    path = tmp_path / "matrix.yml"
+    path.write_text(write_model(donor), encoding="utf-8")
+    recipe = [{"traffic": {"file": path}}]
+    recipient = build_model(start | with_rate(*target_rate))
+    if compatible:
+        restored, _ = run(recipe, steps=STEPS, start=recipient)
+        assert model_document(restored)["demands"] == demands
+    else:
+        with pytest.raises(
+            ValueError, match="traffic rate unit 'Mb/s'.*'Gb/s'"
+        ) as error:
+            run(recipe, steps=STEPS, start=recipient)
+        assert str(path) in str(error.value)
+
+
+@pytest.mark.parametrize("kind", ["rate", "selector", "blueprint", "expand"])
+def test_frozen_matrix_refuses_nonliteral_demands(tmp_path, kind):
+    start = site_model("AB")
+    row = {"source": "A/dc", "destination": "B/dc", "rate": 1}
+    donor = start | {"demands": {"set": {"demands": {"ab": row}}}}
+    recipient = dict(start)
+    if kind == "rate":
+        row["rate"] = "$budget"
+        donor["vars"] = {"budget": 1}
+        recipient["vars"] = {"budget": 9}
+    elif kind == "selector":
+        row["source"] = {"nodes": ["$sender"]}
+        donor["vars"] = recipient["vars"] = {"sender": "A/dc"}
+    elif kind == "blueprint":
+        donor["demands"] = {"set": {"blueprint": "fixed"}}
+        donor["blueprints"] = recipient["blueprints"] = {
+            "fixed": {"demands": {"ab": row}}
+        }
+    else:
+        row["expand"] = {"vars": [{"n": [1, 2]}]}
+    path = tmp_path / "matrix.yml"
+    path.write_text(write_model(build_model(donor)), encoding="utf-8")
+    model = build_model(recipient)
+    before = write_model(model)
+    with pytest.raises(ValueError, match="materialize the matrix first") as error:
+        run([{"traffic": {"file": path}}], steps=STEPS, start=model)
+    assert str(path) in str(error.value)
+    assert error.value.__notes__ == ["recipe[0]['traffic']"]
+    assert write_model(model) == before
+
+
+@pytest.mark.parametrize(
+    ("attrs", "on_set", "saved_length", "target_length", "compatible"),
+    [
+        ({"attrs": {"euclidean_distance": 1}}, False, "m", "km", False),
+        ({"attrs.euclidean_distance": 0}, False, "m", "km", False),
+        ({"attrs.euclidean_distance": 1}, True, "m", "km", False),
+        ({"attrs": {"euclidean_distance": 1}}, False, "m", "m", True),
+        ({"attrs.euclidean_distance": 1}, False, None, "km", True),
+        ({}, False, "m", "km", True),
+    ],
+)
+def test_frozen_matrix_compares_length_units_only_with_distance(
+    tmp_path, attrs, on_set, saved_length, target_length, compatible
+):
+    start = site_model("AB")
+    row = {"source": "A/dc", "destination": "B/dc", "rate": 1}
+    demand_set = {"demands": {"ab": row}}
+    (demand_set if on_set else row).update(attrs)
+    source = start | {"demands": {"set": demand_set}}
+    if saved_length is not None:
+        source["units"] = {"length": saved_length}
+    donor = build_model(source)
+    path = tmp_path / "matrix.yml"
+    # Keep dotted input dotted on disk so the model-file reader normalizes it.
+    path.write_text(yaml.safe_dump(source), encoding="utf-8")
+    recipient = build_model(
+        start | {"units": {"length": "$length"}, "vars": {"length": target_length}}
+    )
+    recipe = [{"traffic": {"file": path}}]
+    if compatible:
+        restored, _ = run(recipe, steps=STEPS, start=recipient)
+        assert model_document(restored)["demands"] == model_document(donor)["demands"]
+    else:
+        with pytest.raises(
+            ValueError, match="traffic length unit.*euclidean_distance"
+        ) as error:
+            run(recipe, steps=STEPS, start=recipient)
+        assert str(path) in str(error.value)
+
+
+def test_frozen_matrix_applies_recipient_rules_to_literal_demands(tmp_path):
+    start = site_model("AB")
+    row = {
+        "source": {"nodes": ["A/dc"]},
+        "destination": "B/dc",
+        "rate": 1,
+        "attrs": {"blueprint": "label", "expand": "label", "price$": 2},
+    }
+    demands = {"expand": {"demands": {"blueprint": row}}}
+    donor = build_model(
+        start
+        | {
+            "units": {"length": "m"},
+            "demands": demands,
+            "rules": [
+                {
+                    "demands": "expand",
+                    "set": {"priority": 2, "attrs.euclidean_distance": 5},
+                }
+            ],
+        }
+    )
+    path = tmp_path / "matrix.yml"
+    path.write_text(write_model(donor), encoding="utf-8")
+    recipient = build_model(
+        start
+        | {
+            "units": {"length": "km"},
+            "demands": {"expand": {"demands": {"old": row | {"rate": 9}}}},
+            "rules": [{"demands": "expand", "set": {"priority": 4}}],
+        }
+    )
+    restored, _ = run([{"traffic": {"file": path}}], steps=STEPS, start=recipient)
+    assert model_document(restored)["demands"] == demands
+    table = restored.demands
+    assert table.effective("priority").value.decode(
+        table.rows(["expand/blueprint"])
+    ) == [4]
 
 
 def test_frozen_matrix_reads_only_the_hashed_snapshot(tmp_path, monkeypatch):

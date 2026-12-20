@@ -19,6 +19,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- **BREAKING — Traffic replay**. `traffic(file=...)` requires literal demands
+  and matching resolved rate units, plus matching resolved length units when
+  demands carry `attrs.euclidean_distance`. Materialize matrices that use
+  variable references, blueprints or `expand` before replay.
 - **Docs**. Extend the [shared-duct example](docs/shared-duct.md) with a
   follow-up question about offered traffic on the prepared separated design.
 
