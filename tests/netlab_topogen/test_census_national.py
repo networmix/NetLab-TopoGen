@@ -1,4 +1,4 @@
-"""Opt-in acceptance of the README examples on the national archives."""
+"""Opt-in acceptance of the Census documentation examples on the national archives."""
 
 import os
 import shlex
@@ -21,7 +21,9 @@ ROOT = Path(__file__).resolve().parents[2]
 def national_archives():
     source = os.environ.get("TOPOGEN_CENSUS_DATA")
     if source is None:
-        pytest.skip("set TOPOGEN_CENSUS_DATA to run the README on the real Census ZIPs")
+        pytest.skip(
+            "set TOPOGEN_CENSUS_DATA to run the Census examples on the real Census ZIPs"
+        )
     data = Path(source).resolve(strict=True)
     verified = set()
     for line in (data / "SHA256SUMS").read_text(encoding="utf-8").splitlines():
@@ -34,28 +36,28 @@ def national_archives():
 
 
 @pytest.mark.timeout(200)
-def test_readme_census_example(tmp_path, monkeypatch, national_archives):
+def test_docs_census_example(tmp_path, monkeypatch, national_archives):
     data, verified = national_archives
-    readme = ROOT / "README.md"
-    section = readme.read_text(encoding="utf-8").split(
-        "### Generate geography from Census data", 1
+    page = ROOT / "docs" / "geography.md"
+    section = page.read_text(encoding="utf-8").split(
+        "## Generate geography from Census data", 1
     )[1]
     example = section.split("```python\n", 1)[1].split("```", 1)[0]
     (tmp_path / "data").symlink_to(data, target_is_directory=True)
     monkeypatch.chdir(tmp_path)
     namespace = {}
-    exec(compile(example, str(readme), "exec"), namespace)
+    exec(compile(example, str(page), "exec"), namespace)
     (entry,) = namespace["record"]
     assert set(entry["input_digests"].values()) == verified
-    _assert_readme_geography(tmp_path / "census.geo.yaml")
+    _assert_example_geography(tmp_path / "census.geo.yaml")
 
 
 @pytest.mark.timeout(200)
-def test_readme_census_command(tmp_path, national_archives):
+def test_docs_census_command(tmp_path, national_archives):
     data, _ = national_archives
     (tmp_path / "data").symlink_to(data, target_is_directory=True)
     section = (
-        (ROOT / "README.md")
+        (ROOT / "docs" / "geography.md")
         .read_text(encoding="utf-8")
         .split("## Download the geographic data", 1)[1]
     )
@@ -76,7 +78,7 @@ def test_readme_census_command(tmp_path, national_archives):
         timeout=170,
     )
     assert result.returncode == 0, result.stderr
-    _assert_readme_geography(tmp_path / "census.geo.yaml")
+    _assert_example_geography(tmp_path / "census.geo.yaml")
 
 
 @pytest.mark.timeout(200)
@@ -110,7 +112,7 @@ def test_national_defaults_survive_any_corridor_loss(national_archives):
         assert nx.is_connected(left), corridors[lost : lost + 1]
 
 
-def _assert_readme_geography(output):
+def _assert_example_geography(output):
     model = read_model(output)
     table = model.physical
     cities = select(model, {"physical": "**", "match": {"attrs.kind": "metro"}})

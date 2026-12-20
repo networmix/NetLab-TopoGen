@@ -12,7 +12,6 @@ from typing import NotRequired, TypedDict, cast
 
 from netlab_model import (
     Model,
-    Refused,
     build_model,
     model_document,
     read_document,
@@ -38,8 +37,10 @@ class RecipePosition:
 class Step:
     """A function from a model to a model, its required and writable sections, and its file parameters.
 
-    The function receives the validated model and the entry's arguments and returns the
-    validated model it built, or its input model when it changes nothing.
+    The function takes the model positionally and the entry's parameters by
+    keyword. A custom Step receives the bytes of each declared input file.
+    Built-in steps that read a NetLab-Model file receive the parsed model.
+    Return the validated model or return the input unchanged.
     """
 
     function: Callable[..., Model]
@@ -267,7 +268,7 @@ def run(
         last = record[-1]
         try:
             last["failure_pools"] = failure_pools(model)
-        except Refused as exc:
+        except ValueError as exc:
             _locate_error(exc, len(record) - 1, last["name"])
             raise
     return model, record

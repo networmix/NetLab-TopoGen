@@ -900,11 +900,11 @@ assert "capacity" not in holder and holder["links"]["w01"]["capacity"] == 3
     assert result.returncode == 0, result.stderr
 
 
-def test_readme_recipe_example():
-    readme = (ROOT / "README.md").read_text(encoding="utf-8")
+def test_docs_recipe_example():
+    page = (ROOT / "docs" / "recipes.md").read_text(encoding="utf-8")
     example = (
-        readme.split("## Model recipes", 1)[1]
+        page.split("## Model recipes", 1)[1]
         .split("```python\n", 1)[1]
         .split("```", 1)[0]
     )
-    exec(compile(example, str(ROOT / "README.md"), "exec"), {})
+    exec(compile(example, str(ROOT / "docs" / "recipes.md"), "exec"), {})

@@ -13,10 +13,10 @@ from fractions import Fraction
 from typing import TYPE_CHECKING, TypeGuard, TypeVar, cast
 
 import numpy as np
-from netlab_model import Model, build_model, model_document, select
+from netlab_model import Absent, Model, build_model, model_document, select
 from numpy.typing import NDArray
 
-from ._geography import _units_per_kilometre
+from ._geography import _length_unit, _units_per_kilometre
 from ._numeric import decimal
 from ._recipe import Step, _ModelFileStep
 from ._sites import _metro_places
@@ -474,14 +474,6 @@ def _uniform_rates(
                         yield priority, i, j, rate
 
 
-def _rate_unit(document: Mapping[str, object]) -> str:
-    units = document.get("units", {})
-    assert isinstance(units, Mapping)
-    unit = units.get("rate", "Gb/s")
-    assert isinstance(unit, str)
-    return unit
-
-
 def _matrix(
     dcs: list[_DC],
     rates: Iterator[tuple[int, int, int, Fraction]],
@@ -507,7 +499,6 @@ def _matrix(
 
 def _generate(
     network: Model,
-    document: dict[str, object],
     *,
     model: str,
     seed: int,
@@ -563,7 +554,7 @@ def _generate(
         return {}
     dcs = _metro_dcs(network, dcs)
     xy = _coordinates(network, dcs, project, precision)
-    units_per_kilometre = _units_per_kilometre(document)
+    units_per_kilometre = _units_per_kilometre(network)
     minimum = g.min_distance if model == "gravity" else h.min_distance
     distances = _distances(
         xy, Fraction(1) if minimum is None else decimal(minimum) / units_per_kilometre
@@ -599,23 +590,71 @@ def _generate(
     return matrices
 
 
+def _rate_unit(model: Model) -> str:
+    unit = model.units.rate
+    if isinstance(unit, Absent):
+        return "Gb/s"
+    assert isinstance(unit.value, str)
+    return unit.value
+
+
+def _has_reference(value: object) -> bool:
+    if isinstance(value, dict):
+        return any(_has_reference(child) for child in value.values())
+    if isinstance(value, list):
+        return any(_has_reference(child) for child in value)
+    return isinstance(value, str) and "$" in value
+
+
+def _demand_records(demands: object) -> Iterator[tuple[str, Mapping[str, object]]]:
+    assert isinstance(demands, dict)
+    for name, record in demands.items():
+        yield name, record
+        if "demands" in record:
+            yield from _demand_records(record["demands"])
+
+
+def _check_literal_demands(demands: object, filename: str) -> bool:
+    message = (
+        f"{filename}: traffic demands use references, blueprint or expand; "
+        "materialize the matrix first"
+    )
+    if _has_reference(demands):
+        raise ValueError(message)
+    has_distance = False
+    for name, record in _demand_records(demands):
+        if "$" in name or "blueprint" in record or "expand" in record:
+            raise ValueError(message)
+        attrs = record.get("attrs")
+        if isinstance(attrs, dict) and "euclidean_distance" in attrs:
+            has_distance = True
+    return has_distance
+
+
 def _traffic(model: Model, /, *, file: Model | None = None, **parameters) -> Model:
     document = cast(dict[str, object], model_document(model))
     if file is None:
-        return build_model(
-            {**document, "demands": _generate(model, document, **parameters)}
-        )
+        return build_model({**document, "demands": _generate(model, **parameters)})
     saved = model_document(file)
     (source,) = file.sources
     if "demands" not in saved:
         raise ValueError(f"{source.name}: a traffic file must contain demands")
-    source_unit, target_unit = _rate_unit(saved), _rate_unit(document)
+    demands = saved["demands"]
+    has_distance = _check_literal_demands(demands, source.name)
+    source_unit, target_unit = _rate_unit(file), _rate_unit(model)
     if source_unit != target_unit:
         raise ValueError(
             f"{source.name}: traffic rate unit {source_unit!r} differs "
             f"from recipe rate unit {target_unit!r}"
         )
-    return build_model({**document, "demands": saved["demands"]})
+    if has_distance:
+        source_length, target_length = _length_unit(file), _length_unit(model)
+        if source_length != target_length:
+            raise ValueError(
+                f"{source.name}: traffic length unit {source_length!r} differs "
+                f"from recipe length unit {target_length!r} for attrs.euclidean_distance"
+            )
+    return build_model({**document, "demands": demands})
 
 
 class _TrafficStep(_ModelFileStep):

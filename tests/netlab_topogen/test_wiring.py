@@ -397,7 +397,32 @@ def test_replayed_indirect_dc_ends_are_refused_before_wiring(
             destination="$dst/dc",
         )
 
-    sized = _replay_and_size(tmp_path, dc_sites)
+    if shape in ("variable", "template", "expanded"):
+        with pytest.raises(ValueError, match="materialize the matrix first") as refusal:
+            _replay_and_size(tmp_path, dc_sites)
+        assert str(tmp_path / "matrix.yml") in str(refusal.value)
+        assert refusal.value.__notes__ == ["recipe[0]['traffic']"]
+
+        rows = {
+            "ab": {"source": "/A/dc", "destination": "/B/dc", "rate": 11, "priority": 4}
+        }
+        if shape == "expanded":
+            rows["ba"] = rows["ab"] | {"source": "/B/dc", "destination": "/A/dc"}
+        literal = {"default": {"demands": rows}}
+        replayed = _replay_and_size(tmp_path, dc_sites | {"demands": literal})
+        assert model_document(replayed)["demands"] == literal
+
+        sized, record = run(
+            [{"sizing": {"headroom": 1, "dc_to_pop_factor": 1}}],
+            steps=STEPS,
+            start=build_model(dc_sites),
+        )
+        assert [step["name"] for step in record] == ["sizing"]
+        names = list(model_document(sized)["network"]["links"])
+        assert len(names) == 3
+        assert _values(sized, "capacity", names) == dict.fromkeys(names, 11)
+    else:
+        sized = _replay_and_size(tmp_path, dc_sites)
     name = "default/ab"
     if shape == "expanded":
         name = "default/ab[A][B]"
@@ -928,10 +953,10 @@ def test_existing_packaged_definition_is_reused_and_conflict_is_refused(edge):
     )
 
 
-def test_readme_wiring_example():
-    readme = Path(__file__).resolve().parents[2] / "README.md"
-    section = readme.read_text(encoding="utf-8").split(
-        "### Wire a sized site network", 1
-    )[1]
+def test_docs_wiring_example():
+    page = Path(__file__).resolve().parents[2] / "docs" / "recipes.md"
+    section = page.read_text(encoding="utf-8").split("## Wire a sized site network", 1)[
+        1
+    ]
     example = section.split("```python\n", 1)[1].split("```", 1)[0]
     exec(example, {})

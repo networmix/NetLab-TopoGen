@@ -521,10 +521,10 @@ def test_small_study_bill_for_each_design(
     }
 
 
-def test_readme_equipment_example():
-    readme = (Path(__file__).resolve().parents[2] / "README.md").read_text(
+def test_docs_equipment_example():
+    page = (Path(__file__).resolve().parents[2] / "docs" / "recipes.md").read_text(
         encoding="utf-8"
     )
-    example = readme.split("### Equip a wired network", 1)[1]
+    example = page.split("## Equip a wired network", 1)[1]
     source = example.split("```python\n", 1)[1].split("```", 1)[0]
-    exec(compile(source, "README.md#equip-a-wired-network", "exec"), {})
+    exec(compile(source, "docs/recipes.md#equip-a-wired-network", "exec"), {})

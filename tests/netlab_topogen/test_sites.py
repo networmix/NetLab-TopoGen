@@ -349,12 +349,12 @@ def test_only_site_places_and_network_nodes_are_written():
     assert start == before
 
 
-def test_readme_sites_example():
-    content = (ROOT / "README.md").read_text(encoding="utf-8")
-    section = content.split("### Generate sites\n", 1)[1]
+def test_docs_sites_example():
+    content = (ROOT / "docs" / "recipes.md").read_text(encoding="utf-8")
+    section = content.split("## Generate sites\n", 1)[1]
     code = section.split("```python\n", 1)[1].split("\n```", 1)[0]
     namespace = {}
-    exec(compile(code, str(ROOT / "README.md"), "exec"), namespace)
+    exec(compile(code, str(ROOT / "docs" / "recipes.md"), "exec"), namespace)
     assert site_rows(namespace["model"]) == {
         "A/dc": ("A/dc", "dc"),
         "A/pop[1]": ("A/pop[1]", "pop"),
