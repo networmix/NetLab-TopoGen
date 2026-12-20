@@ -86,7 +86,7 @@ same 3 km duct, one excavation can cut both paths.
 | Separate route to PoP2 | 100 Gb/s | To PoP1 | 80 Gb/s |
 
 Generate the three models and inspect the failed links in the
-[shared-duct example](https://github.com/networmix/NetLab-TopoGen/blob/c798c1b6536836fee04c16e50610da367632b4ec/docs/shared-duct.md).
+[shared-duct example](https://github.com/networmix/NetLab-TopoGen/blob/v0.9.0/docs/shared-duct.md).
 To change the offered traffic for the same duct cut, vary the `fit` question's
 scale on the prepared separated design.
 
@@ -106,8 +106,8 @@ runs questions about traffic placement, failures and recovery on those models.
 
 ## Development
 
-To verify the pinned Model revision, use Git and start from the root of this
-checkout without an existing `venv` directory.
+To use the Model release from PyPI selected by CI, start from the repository root
+without an existing `venv` directory.
 
 ```bash
 python3 -m venv venv
@@ -117,8 +117,8 @@ make check-ci
 ```
 
 In a reused development environment, pip can keep a previously installed Model
-build with the same version. With that environment active, refresh Model from
-this checkout and check the installed dependencies.
+build with the same version. With that environment active, reinstall the
+selected Model release from PyPI and check the installed dependencies.
 
 ```bash
 python -m pip install --force-reinstall --no-deps -r dev/requirements-ci.txt &&
