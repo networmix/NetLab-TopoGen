@@ -67,5 +67,11 @@ Not scheduled. One entry per item: what it is, and why it is not scheduled or wh
   versions only if last-bit differences begin to affect a consumer or reproducible artifacts; some builtin sums still
   vary by interpreter, but replacing them solely for byte identity would change existing volumes without a demonstrated
   downstream benefit.
+- **Tier of each generated device**: write `attrs.tier` beside the `attrs.role` that the site blueprints already set
+  (`netlab_topogen/site_blueprints.yml`: `core`, `spine`, `leaf`, `dc`; metro sites set `pop` and `dc` in
+  `netlab_topogen/_sites.py`). The tier is an integer, 1 for the topmost tier and growing downward, as in the tier
+  numbering of RFC 7938 §3.2. Readers that order a fabric by tier, such as NetLab's plan views, read `attrs.tier` when
+  it is declared and otherwise infer tiers from the Clos structure, which covers only Clos shapes; no generated model
+  declares a tier today. Worth doing once NetLab publishes its attribute convention, so the numbering matches it.
 - **Publishing trigger instructions**: document package publication from a published GitHub release and the manual Test
   PyPI path, matching `.github/workflows/publish.yml`; defer to the next release-instruction update.
