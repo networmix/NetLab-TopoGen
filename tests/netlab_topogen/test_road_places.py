@@ -100,7 +100,7 @@ def test_every_junction_is_within_the_limit_on_each_of_its_routes(seed):
     assert known | {fork} <= kept < exact.keys()
     for road in routes:
         for point, place in on_map(road, kept, written).items():
-            assert metres(place, exact[point]) <= LIMIT + 1e-3
+            assert metres(place, exact[point]) <= LIMIT + 1e-6
     # The order and the direction of the edges change nothing.
     backward = [
         [
@@ -115,7 +115,16 @@ def test_every_junction_is_within_the_limit_on_each_of_its_routes(seed):
     assert places_to_keep(edges_of(*backward), exact, written, known, LIMIT) == kept
 
 
-@pytest.mark.parametrize(("offset_m", "needed"), [(499, False), (501, True)])
+@pytest.mark.parametrize(
+    ("offset_m", "needed"),
+    [
+        (499, False),
+        (LIMIT - 6e-8, False),
+        # The chord of this arc is still under the limit.
+        (LIMIT + 6e-8, True),
+        (501, True),
+    ],
+)
 def test_a_bend_needs_coordinates_from_the_limit_on(offset_m, needed):
     a, b, c = (0.0, 0.0), (0.1, offset_m / METRES_PER_DEGREE), (0.2, 0.0)
     exact = {point: point for point in (a, b, c)}

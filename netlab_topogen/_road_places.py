@@ -92,7 +92,8 @@ def places_to_keep(
                 continue
             share = (distance[i + 1 : j] - distance[i]) / (distance[j] - distance[i])
             place = _along(shown[i], shown[j], share)
-            error = np.linalg.norm(place - true[i + 1 : j], axis=1) * EARTH_RADIUS_M
+            chord = np.linalg.norm(place - true[i + 1 : j], axis=1)
+            error = 2 * EARTH_RADIUS_M * np.arcsin(np.minimum(chord / 2, 1))
             worst = int(error.argmax())
             # A loop from one point back to it has no direction without a second.
             if error[worst] > tolerance_m or points[i] == points[j]:
