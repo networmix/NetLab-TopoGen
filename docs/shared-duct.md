@@ -151,7 +151,7 @@ process. The step changes only the question's scale. `ask` prepares the
 offer and the failure cases. The script reads the offer in whole Gb/s.
 To compute delivered traffic for an offer, pass that iteration's
 `changed` model to
-[NetLab](https://github.com/networmix/NetLab/blob/v0.9.0/README.md).
+[NetLab](https://github.com/networmix/NetLab/blob/v0.10.0/README.md).
 
 Each call to `run` returns its own record of the steps it ran.
 `base.sources` identifies the original file and records its bytes. Models

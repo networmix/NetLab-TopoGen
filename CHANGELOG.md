@@ -7,11 +7,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.10.1] - 2026-12-23
+
 ### Added
 
 - `wiring` accepts `wire_capacity` to set the usable capacity of each duplex
   wire and balance the wires across edge devices and groups.
 - Recipe runs check model assembly without calling steps twice.
+
+### Changed
+
+- **Installation**. Require `netlab-model>=0.4.1,<0.5`.
 
 ## [0.10.0] - 2026-12-23
 
