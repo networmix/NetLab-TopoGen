@@ -2,8 +2,9 @@
 
 from collections import Counter
 from copy import deepcopy
-from itertools import product
+from itertools import combinations, product
 from pathlib import Path
+from random import Random
 
 import networkx as nx
 import pytest
@@ -960,3 +961,156 @@ def test_docs_wiring_example():
     ]
     example = section.split("```python\n", 1)[1].split("```", 1)[0]
     exec(example, {})
+
+
+@pytest.mark.parametrize("rate", [0, -1, True, "800", float("inf"), float("nan")])
+def test_line_rate_must_be_finite_and_positive(rate):
+    with pytest.raises(ValueError, match="line_rate"):
+        wiring.function(build_model(_pair()), line_rate=rate)
+
+
+@pytest.mark.parametrize("budget", [0, 3201, 2**53 + 1, {"A": 800, "B": 1600}])
+def test_line_rate_refuses_inexact_or_unequal_budgets(budget):
+    with pytest.raises(ValueError) as error:
+        _wire(_pair(budget), line_rate=800)
+    message = str(error.value)
+    assert "'ab'" in message and str(budget) in message and "line_rate 800" in message
+
+
+def test_line_count_checked_before_expansion():
+    with pytest.raises(ValueError, match="link 'ab'.*row limit"):
+        _wire(_pair(1), line_rate=1e-100)
+
+
+def test_decimal_lines_keep_directional_metrics_and_counted_carriers():
+    start = _pair({"A": 0.3, "B": 0.3})
+    for name, node in start["network"]["nodes"].items():
+        node["location"] = name
+    start["physical"] = {
+        "A": {},
+        "B": {},
+        "red": {"ends": ["A", "B"], "length": 1},
+        "blue": {"ends": ["A", "B"], "length": 2},
+    }
+    start["network"]["links"]["ab"].update(
+        metric={"A": 7, "B": 9}, via={"/red": 2, "/blue": 1}
+    )
+    model, _ = _wire(start, pop="pair", line_rate=0.1)
+    names = ["ab/w01", "ab/w02", "ab/w03"]
+    for name, (a, b) in _ends(model, names).items():
+        assert _values(model, "capacity", [name])[name] == {a: 0.1, b: 0.1}
+        assert _values(model, "metric", [name])[name] == {a: 7, b: 9}
+        assert _values(model, "attrs.kind", [name])[name] == KIND
+        (row,) = model.links.rows([name])
+        assert {
+            model.physical.addresses[c.named]: c.count
+            for c in model.links.circuit_carriers(row)
+        } == {"red": 2, "blue": 1}
+
+
+def test_line_rate_continues_across_groups_and_links():
+    start = _pair(3200)
+    start["network"]["nodes"]["C"] = {"attrs.role": "pop"}
+    start["network"]["links"]["ac"] = _site_link("C", "A", 3200)
+    model, _ = _wire(start, pop=DRAGONFLY, line_rate=800)
+    names = [f"{link}/w0{i}" for link in ("ab", "ac") for i in range(1, 5)]
+    assert [
+        next(x for x in pair if x.startswith("A/"))
+        for pair in _ends(model, names).values()
+    ] == [
+        *(f"A/group[{i}]/router[1]" for i in range(1, 8)),
+        "A/group[1]/router[2]",
+    ]
+
+
+@pytest.mark.parametrize("seed", range(6))
+def test_line_distribution_on_random_networks(seed):
+    rng = Random(seed)
+    n = rng.randint(4, 7)
+    groups, members = rng.randint(2, 4), rng.randint(2, 4)
+    links = [
+        (a, b, rng.randint(1, 20))
+        for a, b in combinations(range(n), 2)
+        if rng.random() < 0.8
+    ]
+
+    def build(sites, names, order, pop):
+        start = {
+            "network": {
+                "nodes": {site: {"attrs.role": "pop"} for site in sites},
+                "links": {
+                    names[i]: _site_link(sites[a], sites[b], 800 * count)
+                    for i in order
+                    for a, b, count in [links[i]]
+                },
+            },
+            "blueprints": {
+                pop: {
+                    "nodes": {
+                        "g": {
+                            "count": groups,
+                            "nodes": {"r": {"count": members, "attrs.edge": True}},
+                        }
+                    }
+                }
+            },
+        }
+        model, _ = _wire(start, pop=pop, line_rate=800)
+        loads = Counter()
+        pairs = []
+        for name, (a, b, count) in zip(names, links, strict=True):
+            wires = [f"{name}/w{i:02}" for i in range(1, count + 1)]
+            assert _values(model, "capacity", wires) == dict.fromkeys(wires, 800)
+            assert _values(model, "capacity", [name])[name] == count * 800
+            ends = _ends(model, wires)
+            for site in (a, b):
+                devices = [
+                    d
+                    for pair in ends.values()
+                    for d in pair
+                    if d.startswith(sites[site] + "/")
+                ]
+                assert len(devices) == count
+                assert len(set(devices)) == min(count, groups * members)
+                first = devices[:groups]
+                assert len({d.rpartition("/")[0] for d in first}) == len(first)
+                loads.update(devices)
+                pairs.append([d.split("/", 1)[1] for d in devices])
+        for site in sites:
+            counts = [
+                loads[f"{site}/g[{i}]/r[{j}]"]
+                for i in range(1, groups + 1)
+                for j in range(1, members + 1)
+            ]
+            assert max(counts) - min(counts) <= 1
+        return pairs
+
+    names = [f"link{i}" for i in range(len(links))]
+    sites = list("ABCDEFG"[:n])
+    order = list(range(len(links)))
+    expected = build(sites, names, order, "original")
+    rng.shuffle(order)
+    assert build(sites, names, order, "original") == expected
+    assert build(sites[::-1], names[::-1], order, "renamed") == expected
+
+
+def test_parallel_lines_use_metric_before_link_name_and_keep_route():
+    start = _pair(800)
+    for name, node in start["network"]["nodes"].items():
+        node["location"] = name
+    start["physical"] = {
+        "A": {},
+        "B": {},
+        "span": {"ends": ["A", "B"], "length": 1},
+    }
+    start["network"]["links"]["ab"]["via"] = "/span"
+    start["network"]["links"]["z"] = {
+        **_site_link("B", "A", 800),
+        "metric": 2,
+    }
+    model, _ = _wire(start, pop="pair", line_rate=800)
+    assert _ends(model, ["ab/w01", "z/w01"]) == {
+        "ab/w01": ("A/r[2]", "B/r[2]"),
+        "z/w01": ("A/r[1]", "B/r[1]"),
+    }
+    assert _wires_over(model, "span") == {"ab/w01"}
