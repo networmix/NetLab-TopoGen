@@ -926,3 +926,25 @@ def test_docs_recipe_example():
         .split("```", 1)[0]
     )
     exec(compile(example, str(ROOT / "docs" / "recipes.md"), "exec"), {})
+
+
+def test_recipe_checks_assembly_without_repeating_the_step(monkeypatch):
+    monkeypatch.setenv("CI", "true")
+    start = build_model({})
+    calls = []
+
+    def change(model):
+        assert model is start
+        calls.append("step")
+        return build_model({"physical": {"a": {}}})
+
+    _, trace = run(
+        [{"change": {}}],
+        start=start,
+        steps={"change": Step(change, writes=("physical",))},
+    )
+    assert calls == ["step"]
+    assert (
+        trace[0]["output_digest"]
+        == "sha256:" + sha256(b'{"physical":{"a":{}}}').hexdigest()
+    )

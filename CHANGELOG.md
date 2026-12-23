@@ -9,6 +9,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- Recipe runs check model assembly without calling steps twice.
 - **Census geography**. Record WGS 84 latitude and longitude on road forks
   and on the bends a map needs. Every other junction is within 500 m of the
   place that its share of the road length gives between them. Each metro has
