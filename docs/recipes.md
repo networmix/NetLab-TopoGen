@@ -412,16 +412,19 @@ has fewer devices, it repeats equally often. The step refuses a link whose
 sides cannot pair this way. It [divides the budget into whole units](#split-a-wire-budget)
 separately for each sending end and refuses fractional budgets.
 
-Set `line_rate` to a finite positive speed in the model's rate unit to get
-one wire per full-duplex line. Both directions must have the same positive
-budget, exactly divisible by that speed in decimal arithmetic. For example,
-3,200 Gb/s at 800 Gb/s gives four wires, regardless of the device counts.
+Set `wire_capacity` to the usable capacity of one full-duplex wire in the
+model's rate unit. This value must be finite and positive. Both directions
+must have the same positive budget, exactly divisible by the wire capacity
+in decimal arithmetic. For example, 3,200 Gb/s at 800 Gb/s gives four
+wires, regardless of the device counts.
 An empty bundle cannot represent a site link. The step refuses zero,
 unequal or indivisible budgets with the link name and budget.
 
 Each site cycles through its edge devices across all incident links.
-It takes one device per parent group in model address order, then the
-second device of each group that has one, and so on. With equal groups
+A group consists of devices with the same immediate parent. Higher
+levels of the hierarchy do not affect grouping. Wiring takes one device
+per group in model address order, then the second device of each group
+that has one, and so on. With equal groups
 each link visits every group before repeating one. Each link uses as many
 distinct devices as its line count allows. Total external line counts at
 one site differ by at most one per device. The step orders site pairs by
@@ -463,7 +466,7 @@ wires = model_document(model)["network"]["links"]["ab"]["links"]
 assert capacity.decode(links.rows([f"ab/{name}" for name in wires])) == [200] * 16
 
 fixed, _ = run(
-    [{"wiring": {"pop": "clos_l16_s4", "line_rate": 800}}],
+    [{"wiring": {"pop": "clos_l16_s4", "wire_capacity": 800}}],
     steps={"wiring": wiring},
     start=build_model(sized),
 )

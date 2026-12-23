@@ -198,24 +198,24 @@ def _node_order(nodes: _Records, prefix: str = "") -> Iterator[str]:
 
 
 def _line_counts(
-    model: Model, nodes: _Records, links: _SiteLinks, line_rate: int | float
+    model: Model, nodes: _Records, links: _SiteLinks, wire_capacity: int | float
 ) -> dict[str, int]:
     # Link declarations and blueprint names must not choose the first device.
     rank = {node: i for i, node in enumerate(_node_order(nodes))}
     table = model.links
     metric = table.effective("metric").value
-    speed = decimal(line_rate)
+    per_wire = decimal(wire_capacity)
     counts = {}
     keys = {}
     total = len(table)
     for name, row in zip(links, table.rows(tuple(links)), strict=True):
         ends, kind, budget, via = links[name]
         forward, reverse = _rates(budget, ends)
-        count, remainder = divmod(forward, speed)
+        count, remainder = divmod(forward, per_wire)
         if forward != reverse or remainder or count <= 0:
             raise ValueError(
                 f"link {name!r}: budget {budget} must be the same positive "
-                f"multiple of line_rate {line_rate} in both directions"
+                f"multiple of wire_capacity {wire_capacity} in both directions"
             )
         # Reject impossible builds before materializing any wires. Model
         # also checks the remaining rows against its default build limit.
@@ -242,7 +242,7 @@ def _wire_link(
     devices: Mapping[str, list[str]],
     via: _Carrier | None = None,
     *,
-    line_rate: int | float | None = None,
+    wire_capacity: int | float | None = None,
 ) -> _Document:
     left, right = (devices[site] for site in ends)
     count = max(len(left), len(right))
@@ -256,7 +256,7 @@ def _wire_link(
         )
     width = max(2, len(str(count)))
     names = [f"w{i:0{width}d}" for i in range(1, count + 1)]
-    if line_rate is None:
+    if wire_capacity is None:
         try:
             forward, reverse = (
                 split_capacity(budget, names) for budget in _rates(capacity, ends)
@@ -264,7 +264,7 @@ def _wire_link(
         except ValueError as exc:
             raise ValueError(f"link {name!r}: {exc}") from exc
     else:
-        forward = reverse = dict.fromkeys(names, line_rate)
+        forward = reverse = dict.fromkeys(names, wire_capacity)
 
     wires = {}
     for i, wire in enumerate(names):
@@ -341,14 +341,14 @@ def _wire(
     *,
     pop: str = "single_router",
     at: list[str] | None = None,
-    line_rate: int | float | None = None,
+    wire_capacity: int | float | None = None,
 ) -> Model:
-    if line_rate is not None and (
-        type(line_rate) not in (int, float)
-        or (isinstance(line_rate, float) and not isfinite(line_rate))
-        or line_rate <= 0
+    if wire_capacity is not None and (
+        type(wire_capacity) not in (int, float)
+        or (isinstance(wire_capacity, float) and not isfinite(wire_capacity))
+        or wire_capacity <= 0
     ):
-        raise ValueError("line_rate must be finite and positive")
+        raise ValueError("wire_capacity must be finite and positive")
     if not isinstance(pop, str) or not pop:
         raise ValueError("pop must be a nonempty blueprint name")
     if at is not None and (
@@ -393,8 +393,8 @@ def _wire(
 
     budgets: dict[str, _Budget] = {}
     counts = (
-        _line_counts(model, nodes, site_links, line_rate)
-        if line_rate is not None
+        _line_counts(model, nodes, site_links, wire_capacity)
+        if wire_capacity is not None
         else {}
     )
     queues = (
@@ -410,7 +410,14 @@ def _wire(
                 site: list(islice(queues[site], counts[name])) for site in ends
             }
         links[name] = _wire_link(
-            name, links[name], ends, budget, kind, endpoints, via, line_rate=line_rate
+            name,
+            links[name],
+            ends,
+            budget,
+            kind,
+            endpoints,
+            via,
+            wire_capacity=wire_capacity,
         )
         budgets[name] = (ends, _rates(budget, ends))
 

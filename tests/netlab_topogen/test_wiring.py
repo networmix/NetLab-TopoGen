@@ -964,22 +964,24 @@ def test_docs_wiring_example():
 
 
 @pytest.mark.parametrize("rate", [0, -1, True, "800", float("inf"), float("nan")])
-def test_line_rate_must_be_finite_and_positive(rate):
-    with pytest.raises(ValueError, match="line_rate"):
-        wiring.function(build_model(_pair()), line_rate=rate)
+def test_wire_capacity_must_be_finite_and_positive(rate):
+    with pytest.raises(ValueError, match="wire_capacity"):
+        wiring.function(build_model(_pair()), wire_capacity=rate)
 
 
 @pytest.mark.parametrize("budget", [0, 3201, 2**53 + 1, {"A": 800, "B": 1600}])
-def test_line_rate_refuses_inexact_or_unequal_budgets(budget):
+def test_wire_capacity_refuses_inexact_or_unequal_budgets(budget):
     with pytest.raises(ValueError) as error:
-        _wire(_pair(budget), line_rate=800)
+        _wire(_pair(budget), wire_capacity=800)
     message = str(error.value)
-    assert "'ab'" in message and str(budget) in message and "line_rate 800" in message
+    assert (
+        "'ab'" in message and str(budget) in message and "wire_capacity 800" in message
+    )
 
 
 def test_line_count_checked_before_expansion():
     with pytest.raises(ValueError, match="link 'ab'.*row limit"):
-        _wire(_pair(1), line_rate=1e-100)
+        _wire(_pair(1), wire_capacity=1e-100)
 
 
 def test_decimal_lines_keep_directional_metrics_and_counted_carriers():
@@ -995,7 +997,7 @@ def test_decimal_lines_keep_directional_metrics_and_counted_carriers():
     start["network"]["links"]["ab"].update(
         metric={"A": 7, "B": 9}, via={"/red": 2, "/blue": 1}
     )
-    model, _ = _wire(start, pop="pair", line_rate=0.1)
+    model, _ = _wire(start, pop="pair", wire_capacity=0.1)
     names = ["ab/w01", "ab/w02", "ab/w03"]
     for name, (a, b) in _ends(model, names).items():
         assert _values(model, "capacity", [name])[name] == {a: 0.1, b: 0.1}
@@ -1008,11 +1010,11 @@ def test_decimal_lines_keep_directional_metrics_and_counted_carriers():
         } == {"red": 2, "blue": 1}
 
 
-def test_line_rate_continues_across_groups_and_links():
+def test_wire_capacity_continues_across_groups_and_links():
     start = _pair(3200)
     start["network"]["nodes"]["C"] = {"attrs.role": "pop"}
     start["network"]["links"]["ac"] = _site_link("C", "A", 3200)
-    model, _ = _wire(start, pop=DRAGONFLY, line_rate=800)
+    model, _ = _wire(start, pop=DRAGONFLY, wire_capacity=800)
     names = [f"{link}/w0{i}" for link in ("ab", "ac") for i in range(1, 5)]
     assert [
         next(x for x in pair if x.startswith("A/"))
@@ -1055,7 +1057,7 @@ def test_line_distribution_on_random_networks(seed):
                 }
             },
         }
-        model, _ = _wire(start, pop=pop, line_rate=800)
+        model, _ = _wire(start, pop=pop, wire_capacity=800)
         loads = Counter()
         pairs = []
         for name, (a, b, count) in zip(names, links, strict=True):
@@ -1108,9 +1110,22 @@ def test_parallel_lines_use_metric_before_link_name_and_keep_route():
         **_site_link("B", "A", 800),
         "metric": 2,
     }
-    model, _ = _wire(start, pop="pair", line_rate=800)
+    model, _ = _wire(start, pop="pair", wire_capacity=800)
     assert _ends(model, ["ab/w01", "z/w01"]) == {
         "ab/w01": ("A/r[2]", "B/r[2]"),
         "z/w01": ("A/r[1]", "B/r[1]"),
     }
     assert _wires_over(model, "span") == {"ab/w01"}
+
+
+def test_wire_groups_use_only_the_immediate_parent():
+    start = _pair(1600)
+    rack = {"count": 2, "nodes": {"r": {"count": 2, "attrs.edge": True}}}
+    start["blueprints"]["halls"] = {
+        "nodes": {"hall": {"count": 2, "nodes": {"rack": rack}}}
+    }
+    model, _ = _wire(start, pop="halls", wire_capacity=800)
+    assert _values(model, "end_a", ["ab/w01", "ab/w02"]) == {
+        "ab/w01": "A/hall[1]/rack[1]/r[1]",
+        "ab/w02": "A/hall[1]/rack[2]/r[1]",
+    }
