@@ -40,7 +40,7 @@ def fork_archives(tmp_path, monkeypatch):
     a, b, c = (-3000.0, 0.0), (40000.0, 0.0), (10000.0, 10000.0)
     x, y = (0.0, 0.0), (10000.0, 0.0)
     metros = [
-        MetroCluster(code, name, name, 1, point, radius)
+        MetroCluster(code, name, f"{name.upper()}--Side Town, ST", 1, point, radius)
         for code, name, point, radius in [
             ("010", "a", a, 43.9),
             ("005", "b", b, 5),
@@ -349,6 +349,11 @@ def test_census_tags_only_cities_as_metros(fork_archives):
     table = model.physical
     names = ["metro-a-010", "metro-b-005", "metro-c-030"]
     assert table.column("attrs.radius").decode(table.rows(names)) == [43.9, 5, 10]
+    assert table.column("attrs.name").decode(table.rows(names)) == [
+        "A--Side Town, ST",
+        "B--Side Town, ST",
+        "C--Side Town, ST",
+    ]
     physical = model_document(model)["physical"]
     junctions = {
         name: row for name, row in physical.items() if name.startswith("junction-")
@@ -372,7 +377,7 @@ def test_census_writes_each_centre_only_in_geographic_degrees(fork_archives):
     }
     for name, (x, y) in centres.items():
         attrs = physical[name]["attrs"]
-        assert attrs.keys() == {"kind", "lat", "lon", "radius"}
+        assert attrs.keys() == {"kind", "name", "lat", "lon", "radius"}
         assert attrs["kind"] == "metro"
         # Inverse Web Mercator on the sphere with its defined radius in metres.
         assert attrs["lon"] == pytest.approx(degrees(x / 6378137))

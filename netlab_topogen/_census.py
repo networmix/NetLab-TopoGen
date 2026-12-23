@@ -106,6 +106,7 @@ def _physical(
         physical[name] = {
             "attrs": {
                 "kind": "metro",
+                "name": metro.name_orig,
                 "lat": lat,
                 "lon": lon,
                 "radius": float(radius * units_per_kilometre),
