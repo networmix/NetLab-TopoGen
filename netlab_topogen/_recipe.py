@@ -17,6 +17,7 @@ from netlab_model import (
     Place,
     Refused,
     build_model,
+    build_session,
     model_document,
     read_document,
     write_model,
@@ -224,6 +225,7 @@ def run(
     return _run_steps(recipe, steps=steps, start=start)
 
 
+@build_session()
 def _run_steps(
     recipe: Iterable[Mapping[str, _Parameters]],
     *,

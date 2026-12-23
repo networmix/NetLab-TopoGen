@@ -88,6 +88,11 @@ digests cover the bytes passed to the step, not the paths. The
 the step by their written documents. Both cover the UTF-8 bytes from NetLab-Model's
 `write_model(model, compact=True)`. All digests are SHA-256 with a `sha256:` prefix.
 
+The runner opens a NetLab-Model `build_session()` for each recipe. It reuses compact
+text for unchanged sections. By default Model checks every 32nd assembly per worker.
+Set `NETLAB_CHECK_EVERY_BUILD=1` to check every assembly, as in this project’s CI.
+A mismatch stops the run. The check never calls a step twice.
+
 When NetLab resumes matching recipe steps within a batch, each row's trace
 includes the recorded input and output digests of the shared steps.
 
