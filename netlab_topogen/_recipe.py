@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import json
-from collections.abc import Callable, Iterable, Mapping, Set
+from collections.abc import Callable, Iterable, Mapping, Sequence, Set
 from copy import deepcopy
 from dataclasses import dataclass
 from hashlib import sha256
@@ -201,14 +201,25 @@ def run(
     model when omitted). A step may write only the sections it declares: the written
     documents before and after the step differ nowhere else.
     """
+    return _run_steps(recipe, steps=steps, start=start)
+
+
+def _run_steps(
+    recipe: Iterable[Mapping[str, _Parameters]],
+    *,
+    steps: Mapping[str, Step],
+    start: Model | None,
+    prefix: Sequence[_StepRecord] = (),
+    checkpoint: Callable[[Model, list[_StepRecord]], None] | None = None,
+) -> tuple[Model, list[_StepRecord]]:
     if isinstance(recipe, (Mapping, Set, str, bytes)):
         raise ValueError("recipe must be an ordered iterable of step entries")
     model = _start(start)
     del start
     document: _Document | None = None
-    document_digest = None
-    record: list[_StepRecord] = []
-    for index, entry in enumerate(recipe):
+    record = [step.copy() for step in prefix]
+    document_digest = record[-1]["output_digest"] if record else None
+    for index, entry in enumerate(recipe, len(record)):
         if document_digest is None:
             try:
                 document_digest = _written_digest(model)
@@ -264,6 +275,8 @@ def run(
             }
         )
         document_digest = output_digest
+        if checkpoint is not None:
+            checkpoint(model, record)
     if record:
         last = record[-1]
         try:

@@ -19,6 +19,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- **Recipe execution**. NetLab batches can resume a checked step prefix with its full trace.
+
 - **Model documents**. Trace input and output digests and CLI model output use compact JSON.
 
 - **BREAKING — Traffic replay**. `traffic(file=...)` requires literal demands

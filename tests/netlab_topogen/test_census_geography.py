@@ -379,9 +379,9 @@ def test_census_output_can_be_frozen_and_read_without_the_archives(
     fork_archives, tmp_path
 ):
     model, (entry,) = generate(fork_archives[0])
-    frozen = write_model(model).encode()
+    frozen = write_model(model, compact=True).encode()
     assert entry["output_digest"] == "sha256:" + sha256(frozen).hexdigest()
-    filename = tmp_path / "frozen.geo.yaml"
+    filename = tmp_path / "frozen.geo.json"
     filename.write_bytes(frozen)
     for source in fork_archives[0].values():
         source.unlink()

@@ -64,6 +64,9 @@ digests cover the bytes passed to the step, not the paths. The
 the step by their written documents. Both cover the UTF-8 bytes from NetLab-Model's
 `write_model(model, compact=True)`. All digests are SHA-256 with a `sha256:` prefix.
 
+When NetLab resumes matching recipe steps within a batch, each row's trace
+includes the recorded input and output digests of the shared steps.
+
 NetLab-Model reads saved geography and traffic directly from those captured
 bytes and reports refusals under the original filename.
 
