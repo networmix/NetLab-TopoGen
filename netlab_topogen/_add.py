@@ -1,6 +1,7 @@
 """Insert declarations at a validated model boundary."""
 
 from collections.abc import Mapping
+from copy import copy
 from dataclasses import replace
 from typing import cast
 
@@ -85,6 +86,12 @@ class Origins:
     def __init__(self, start: Model):
         self.start = start.sources[0]
         self.places: dict[tuple, Place] = {}
+
+    def copy(self) -> "Origins":
+        """Share immutable locations but keep subsequent declarations branch-local."""
+        other = copy(self)
+        other.places = self.places.copy()
+        return other
 
     def remember(
         self, before: Mapping, after: Mapping, step: Place, file: object

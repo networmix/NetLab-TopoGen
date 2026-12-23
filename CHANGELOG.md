@@ -13,6 +13,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Preserve the original declaration location when resuming before an `add` step.
+
 - **Length units**. Use resolved length units for geography imports,
   Census generation, site-link metrics and gravity and hose distances.
 - **Geography**. Preserve measured Census lengths when joining road pieces

@@ -230,14 +230,14 @@ def _run_steps(
     steps: Mapping[str, Step],
     start: Model | None,
     prefix: Sequence[_StepRecord] = (),
+    origins: Origins | None = None,
     checkpoint: Callable[[Model, list[_StepRecord]], None] | None = None,
 ) -> tuple[Model, list[_StepRecord]]:
     if isinstance(recipe, (Mapping, Set, str, bytes)):
         raise ValueError("recipe must be an ordered iterable of step entries")
     model = _start(start)
-    origins = (
-        Origins(model) if any(isinstance(s, _AddStep) for s in steps.values()) else None
-    )
+    if origins is None and any(isinstance(s, _AddStep) for s in steps.values()):
+        origins = Origins(model)
     del start
     document: _Document | None = None
     record = [step.copy() for step in prefix]

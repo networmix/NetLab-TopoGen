@@ -11,7 +11,8 @@ Use the [runner and custom steps](#model-recipes) to turn
 Use `add` after the records it refers to exist. For example, put your own
 demands between site generation and sizing. Each step validates the combined
 model. Names must be new within their section (nodes and links are separate).
-Rules append in order. A duplicate reports the old and new declaration paths.
+Rules append in order. A duplicate reports the old and new declaration paths,
+including declarations from files in a shared recipe prefix.
 
 ```python
 from netlab_model import build_model
