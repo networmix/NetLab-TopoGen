@@ -225,7 +225,6 @@ def run(
     return _run_steps(recipe, steps=steps, start=start)
 
 
-@build_session()
 def _run_steps(
     recipe: Iterable[Mapping[str, _Parameters]],
     *,
@@ -241,84 +240,86 @@ def _run_steps(
     if origins is None and any(isinstance(s, _AddStep) for s in steps.values()):
         origins = Origins(model)
     del start
-    document: _Document | None = None
-    record = [step.copy() for step in prefix]
-    document_digest = record[-1]["output_digest"] if record else None
-    for index, entry in enumerate(recipe, len(record)):
-        if document_digest is None:
-            try:
-                document_digest = _written_digest(model)
-            except Exception as exc:
-                exc.add_note("start")
-                raise
-        location = f"recipe[{index}]"
-        name = None
-        try:
-            if not isinstance(entry, Mapping) or len(entry) != 1:
-                raise ValueError(f"{location}: expected a mapping naming one step")
-            ((key, parameters),) = entry.items()
-            if not isinstance(key, str) or not key.strip():
-                raise ValueError(
-                    f"{location}: expected a nonempty step name, got {key!r}"
-                )
-            name = key
-            if name not in steps:
-                raise ValueError("no step definition")
-            if not isinstance(parameters, Mapping):
-                raise ValueError("expected a parameter mapping")
-            step = steps[name]
-            if step.reads and document is None:
-                document = cast(_Document, model_document(model))
-            for section in step.reads:
-                if _section(document, section) is _MISSING:
-                    raise ValueError(f"missing required section {section!r}")
-            arguments, recorded, input_digests = _arguments(parameters, step)
-            position = Place("<recipe>", key_path=("recipe", Index(index), name))
-            file = arguments.get("file") if isinstance(step, _AddStep) else None
-            try:
-                after = step.function(model, **arguments)
-            except Refused as error:
-                if origins is None or not isinstance(step, _AddStep):
+    # A decorator's wrapper would keep the start model until the recipe ends.
+    with build_session():
+        document: _Document | None = None
+        record = [step.copy() for step in prefix]
+        document_digest = record[-1]["output_digest"] if record else None
+        for index, entry in enumerate(recipe, len(record)):
+            if document_digest is None:
+                try:
+                    document_digest = _written_digest(model)
+                except Exception as exc:
+                    exc.add_note("start")
                     raise
-                rules = model_document(model).get("rules", [])
-                raise origins.locate(
-                    error, position, file, len(cast(list, rules))
-                ) from error
-            del arguments
-            if not isinstance(after, Model):
-                raise TypeError(
-                    f"a step must return a Model, got {type(after).__name__}"
-                )
-            output_digest = document_digest
-            if after is not model:
-                if document is None:
+            location = f"recipe[{index}]"
+            name = None
+            try:
+                if not isinstance(entry, Mapping) or len(entry) != 1:
+                    raise ValueError(f"{location}: expected a mapping naming one step")
+                ((key, parameters),) = entry.items()
+                if not isinstance(key, str) or not key.strip():
+                    raise ValueError(
+                        f"{location}: expected a nonempty step name, got {key!r}"
+                    )
+                name = key
+                if name not in steps:
+                    raise ValueError("no step definition")
+                if not isinstance(parameters, Mapping):
+                    raise ValueError("expected a parameter mapping")
+                step = steps[name]
+                if step.reads and document is None:
                     document = cast(_Document, model_document(model))
-                next_document = cast(_Document, model_document(after))
-                _check_writes(document, next_document, step.writes)
-                if origins is not None:
-                    origins.remember(document, next_document, position, file)
-                model, document = after, next_document
-                output_digest = _written_digest(model)
-        except Exception as exc:
-            _locate_error(exc, index, name)
-            raise
-        record.append(
-            {
-                "name": name,
-                "parameters": recorded,
-                "input_digest": document_digest,
-                "input_digests": input_digests,
-                "output_digest": output_digest,
-            }
-        )
-        document_digest = output_digest
-        if checkpoint is not None:
-            checkpoint(model, record)
-    if record:
-        last = record[-1]
-        try:
-            last["failure_pools"] = failure_pools(model)
-        except ValueError as exc:
-            _locate_error(exc, len(record) - 1, last["name"])
-            raise
-    return model, record
+                for section in step.reads:
+                    if _section(document, section) is _MISSING:
+                        raise ValueError(f"missing required section {section!r}")
+                arguments, recorded, input_digests = _arguments(parameters, step)
+                position = Place("<recipe>", key_path=("recipe", Index(index), name))
+                file = arguments.get("file") if isinstance(step, _AddStep) else None
+                try:
+                    after = step.function(model, **arguments)
+                except Refused as error:
+                    if origins is None or not isinstance(step, _AddStep):
+                        raise
+                    rules = model_document(model).get("rules", [])
+                    raise origins.locate(
+                        error, position, file, len(cast(list, rules))
+                    ) from error
+                del arguments
+                if not isinstance(after, Model):
+                    raise TypeError(
+                        f"a step must return a Model, got {type(after).__name__}"
+                    )
+                output_digest = document_digest
+                if after is not model:
+                    if document is None:
+                        document = cast(_Document, model_document(model))
+                    next_document = cast(_Document, model_document(after))
+                    _check_writes(document, next_document, step.writes)
+                    if origins is not None:
+                        origins.remember(document, next_document, position, file)
+                    model, document = after, next_document
+                    output_digest = _written_digest(model)
+            except Exception as exc:
+                _locate_error(exc, index, name)
+                raise
+            record.append(
+                {
+                    "name": name,
+                    "parameters": recorded,
+                    "input_digest": document_digest,
+                    "input_digests": input_digests,
+                    "output_digest": output_digest,
+                }
+            )
+            document_digest = output_digest
+            if checkpoint is not None:
+                checkpoint(model, record)
+        if record:
+            last = record[-1]
+            try:
+                last["failure_pools"] = failure_pools(model)
+            except ValueError as exc:
+                _locate_error(exc, len(record) - 1, last["name"])
+                raise
+        return model, record

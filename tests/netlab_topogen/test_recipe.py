@@ -948,3 +948,27 @@ def test_recipe_checks_assembly_without_repeating_the_step(monkeypatch):
         trace[0]["output_digest"]
         == "sha256:" + sha256(b'{"physical":{"a":{}}}').hexdigest()
     )
+
+
+def test_recipe_releases_a_start_model_that_a_step_replaced():
+    initial = []
+    counts = []
+
+    def change(model):
+        initial.append(model)
+        return build_model({"physical": {"a": {}}})
+
+    def observe(model):
+        # The test's own reference stays, so compare with the count after the run.
+        counts.append(sys.getrefcount(initial[0]))
+        return model
+
+    recipe_module._run_steps(
+        [{"change": {}}, {"observe": {}}],
+        start=build_model({"physical": {"b": {}}}),
+        steps={
+            "change": Step(change, writes=("physical",)),
+            "observe": Step(observe),
+        },
+    )
+    assert counts == [sys.getrefcount(initial[0])]
