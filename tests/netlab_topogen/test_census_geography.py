@@ -365,6 +365,23 @@ def test_census_tags_only_cities_as_metros(fork_archives):
     assert junctions["junction-2"]["attrs"].keys() == {"lat", "lon"}
 
 
+@pytest.mark.parametrize("name", ["$Oak", "$Oak, TX", "Oak $5"])
+@pytest.mark.parametrize("named", [{}, {"vars": {"Oak": 123}}])
+def test_census_refuses_an_area_name_that_a_model_would_substitute(
+    supply, monkeypatch, name, named
+):
+    places = {"010": ("a", (0.0, 0.0)), "020": ("b", (9000.0, 0.0))}
+    archives = supply(places, [((1000.0, 0.0), (8000.0, 0.0), 7)])
+    metros = [
+        MetroCluster(code, slug, name if code == "020" else slug, 1, point, 1)
+        for code, (slug, point) in places.items()
+    ]
+    monkeypatch.setattr(pipeline, "load_metro_clusters", lambda **_: metros)
+    with pytest.raises(ValueError, match="UACE20 020: the area name ") as error:
+        generate(archives, start=named)
+    assert repr(name) in str(error.value)
+
+
 def test_census_writes_each_centre_only_in_geographic_degrees(fork_archives):
     projection = "EPSG:3857"
     physical = generated_physical(

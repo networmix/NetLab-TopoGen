@@ -128,7 +128,9 @@ are refused. Set `clustering.metro_clusters` to at least 2. Each pattern in
 name matches the case-insensitive regular expression. The patterns must
 select distinct areas. City names use the Census area name and code.
 Each metro records its Census area name in `attrs.name`, such as
-`Dallas--Fort Worth--Arlington, TX`, for labels on a map.
+`Dallas--Fort Worth--Arlington, TX`, for labels on a map. The step refuses a
+selected area with a dollar sign in its name, because a model would read a
+variable there.
 Each metro records its ring radius in `attrs.radius` in the model's length
 unit. The site-links step uses it to give local cables their lengths.
 

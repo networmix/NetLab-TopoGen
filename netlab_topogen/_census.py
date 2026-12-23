@@ -97,6 +97,12 @@ def _physical(
     circles = []
     physical: dict[str, object] = {}
     for metro in sorted(metros, key=lambda metro: metro.metro_id):
+        if "$" in metro.name_orig:
+            # The language has no literal form for a dollar sign in a value.
+            raise ValueError(
+                f"UACE20 {metro.metro_id}: the area name {metro.name_orig!r} has a "
+                "dollar sign, which a model reads as a variable"
+            )
         name = f"metro-{metro.name}-{metro.metro_id}"
         metro_names[metro.metro_id] = places[metro.coordinates] = name
         radius = decimal(float(metro.radius))
