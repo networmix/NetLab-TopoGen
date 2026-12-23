@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "netlab-topogen"
-version = "0.9.0"
+version = "0.10.0"
 description = "Generate NetLab model documents with Python recipes."
 readme = "README.md"
 authors = [{ name = "Andrey Golovanov" }]
@@ -30,7 +30,7 @@ classifiers = [
 
 dependencies = [
     "numpy",
-    "netlab-model>=0.3.0,<0.4",
+    "netlab-model>=0.4.0,<0.5",
 ]
 
 [project.optional-dependencies]

@@ -86,22 +86,22 @@ same 3 km duct, one excavation can cut both paths.
 | Separate route to PoP2 | 100 Gb/s | To PoP1 | 80 Gb/s |
 
 Generate the three models and inspect the failed links in the
-[shared-duct example](https://github.com/networmix/NetLab-TopoGen/blob/v0.9.0/docs/shared-duct.md).
+[shared-duct example](https://github.com/networmix/NetLab-TopoGen/blob/v0.10.0/docs/shared-duct.md).
 To change the offered traffic for the same duct cut, vary the `fit` question's
 scale on the prepared separated design.
 
 ## Build a larger model
 
-- [Read saved geography or generate corridors from US Census archives](https://github.com/networmix/NetLab-TopoGen/blob/v0.9.0/docs/geography.md).
+- [Read saved geography or generate corridors from US Census archives](https://github.com/networmix/NetLab-TopoGen/blob/v0.10.0/docs/geography.md).
   Install `netlab-topogen[geography]` for Census geography or gravity and hose traffic models.
-- [Generate traffic and size links](https://github.com/networmix/NetLab-TopoGen/blob/v0.9.0/docs/recipes.md#generate-or-replay-traffic),
-  then [wire site designs](https://github.com/networmix/NetLab-TopoGen/blob/v0.9.0/docs/recipes.md#wire-a-sized-site-network)
+- [Generate traffic and size links](https://github.com/networmix/NetLab-TopoGen/blob/v0.10.0/docs/recipes.md#generate-or-replay-traffic),
+  then [wire site designs](https://github.com/networmix/NetLab-TopoGen/blob/v0.10.0/docs/recipes.md#wire-a-sized-site-network)
   and add equipment, ports and line cards.
-- [Write a custom step or continue an existing recipe](https://github.com/networmix/NetLab-TopoGen/blob/v0.9.0/docs/recipes.md#model-recipes).
+- [Write a custom step or continue an existing recipe](https://github.com/networmix/NetLab-TopoGen/blob/v0.10.0/docs/recipes.md#model-recipes).
 
-[NetLab-Model](https://github.com/networmix/NetLab-Model/blob/v0.3.0/README.md)
+[NetLab-Model](https://github.com/networmix/NetLab-Model/blob/v0.4.0/README.md)
 defines the model format and validates the documents TopoGen builds.
-[NetLab](https://github.com/networmix/NetLab/blob/v0.8.0/README.md)
+[NetLab](https://github.com/networmix/NetLab/blob/v0.9.0/README.md)
 runs questions about traffic placement, failures and recovery on those models.
 
 ## Development
@@ -126,14 +126,14 @@ python -m pip check
 ```
 
 Set `TOPOGEN_CENSUS_DATA` to the directory holding the
-[three ZIP files](https://github.com/networmix/NetLab-TopoGen/blob/v0.9.0/docs/geography.md#download-the-geographic-data)
+[three ZIP files](https://github.com/networmix/NetLab-TopoGen/blob/v0.10.0/docs/geography.md#download-the-geographic-data)
 and a `SHA256SUMS` file with one digest and filename per line to include the
 national Census tests. The solver checks for wire and circuit capacities
-require `ngraph>=0.28.0,<0.29`.
+require `ngraph>=0.29.0,<0.30`.
 
 In Superset, run `bash .superset/workspace.sh setup` to install the development
 environment. The Run button runs the checks.
 
-[Changelog](https://github.com/networmix/NetLab-TopoGen/blob/v0.9.0/CHANGELOG.md) ·
-[Roadmap](https://github.com/networmix/NetLab-TopoGen/blob/v0.9.0/docs/roadmap.md) ·
-[MIT license](https://github.com/networmix/NetLab-TopoGen/blob/v0.9.0/LICENSE)
+[Changelog](https://github.com/networmix/NetLab-TopoGen/blob/v0.10.0/CHANGELOG.md) ·
+[Roadmap](https://github.com/networmix/NetLab-TopoGen/blob/v0.10.0/docs/roadmap.md) ·
+[MIT license](https://github.com/networmix/NetLab-TopoGen/blob/v0.10.0/LICENSE)

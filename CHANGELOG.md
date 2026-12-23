@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.10.0] - 2026-12-23
+
 ### Added
 
 - **Census geography**. Record WGS 84 latitude and longitude on road forks
@@ -29,6 +31,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   causes a Model refusal.
 
 ### Changed
+
+- **Installation**. Require `netlab-model>=0.4.0,<0.5`.
 
 - **Recipe execution**. NetLab batches can resume a checked step prefix with its full trace.
 
