@@ -7,6 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- **Census geography**. Record WGS 84 latitude and longitude on road
+  junctions so maps can follow corridor segments between metro centres.
+
 ### Fixed
 
 - **Length units**. Use resolved length units for geography imports,

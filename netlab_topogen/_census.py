@@ -58,7 +58,19 @@ def _physical(
 ) -> dict[str, object]:
     from pyproj import Transformer
 
+    used_edges = {
+        (min(u, v), max(u, v)) for path in paths.values() for u, v in path.edges
+    }
+    ends = {point for edge in used_edges for point in edge}
+    centres = {metro.coordinates for metro in metros}
+    junctions = sorted(ends - centres)
+    points = [metro.coordinates for metro in metros] + junctions
+    if not points:
+        return {}
     geographic = Transformer.from_crs(projection, "EPSG:4326", always_xy=True)
+    xs, ys = zip(*points, strict=True)
+    lons, lats = geographic.transform(xs, ys, errcheck=True)
+    coordinates = dict(zip(points, zip(lons, lats, strict=True), strict=True))
     metro_names = {}
     places = {}
     circles = []
@@ -69,7 +81,7 @@ def _physical(
         radius = decimal(float(metro.radius))
         radius_m = float(radius * 1000)
         circles.append((name, metro.coordinates, radius_m * radius_m))
-        lon, lat = geographic.transform(*metro.coordinates, errcheck=True)
+        lon, lat = coordinates[metro.coordinates]
         physical[name] = {
             "attrs": {
                 "kind": "metro",
@@ -78,13 +90,11 @@ def _physical(
                 "radius": float(radius * units_per_kilometre),
             }
         }
-    used_edges = {
-        (min(u, v), max(u, v)) for path in paths.values() for u, v in path.edges
-    }
-    ends = {point for edge in used_edges for point in edge}
-    for i, point in enumerate(sorted(ends - places.keys()), start=1):
+    for i, point in enumerate(junctions, start=1):
         places[point] = name = f"junction-{i}"
-        physical[name] = {}
+        lon, lat = coordinates[point]
+        # Five decimal places give a step of at most 1.12 m on either axis.
+        physical[name] = {"attrs": {"lat": round(lat, 5), "lon": round(lon, 5)}}
 
     # A carrier lies in every metro whose circle holds either of its ends,
     # measured in the projected plane.

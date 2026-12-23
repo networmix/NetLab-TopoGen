@@ -350,10 +350,13 @@ def test_census_tags_only_cities_as_metros(fork_archives):
     names = ["metro-a-010", "metro-b-005", "metro-c-030"]
     assert table.column("attrs.radius").decode(table.rows(names)) == [43.9, 5, 10]
     physical = model_document(model)["physical"]
-    assert {name for name, row in physical.items() if row == {}} == {
-        "junction-1",
-        "junction-2",
+    junctions = {
+        name: row for name, row in physical.items() if name.startswith("junction-")
     }
+    assert set(junctions) == {"junction-1", "junction-2"}
+    for row in junctions.values():
+        assert row.keys() == {"attrs"}
+        assert row["attrs"].keys() == {"lat", "lon"}
 
 
 def test_census_writes_each_centre_only_in_geographic_degrees(fork_archives):
@@ -373,6 +376,41 @@ def test_census_writes_each_centre_only_in_geographic_degrees(fork_archives):
         # Inverse Web Mercator on the sphere with its defined radius in metres.
         assert attrs["lon"] == pytest.approx(degrees(x / 6378137))
         assert attrs["lat"] == pytest.approx(degrees(atan(sinh(y / 6378137))))
+
+
+def test_census_transforms_all_places_together_and_rounds_only_junctions(
+    supply, monkeypatch
+):
+    from pyproj import Transformer
+
+    # Metres in Web Mercator. Both junctions have distinct, nonzero axes.
+    a, b = (-3210.0, 1000.0), (6000.0, 4000.0)
+    x, y = (-1230.0, 1200.0), (3210.0, 3400.0)
+    roads = [(x, y, 5)]
+    archives = supply({"010": ("a", a), "020": ("b", b)}, roads)
+    transform = Transformer.transform
+    calls = []
+
+    def observe(self, xs, ys, **kwargs):
+        calls.append((xs, ys))
+        return transform(self, xs, ys, **kwargs)
+
+    monkeypatch.setattr(Transformer, "transform", observe)
+    physical = generated_physical(
+        archives, settings={"projection": {"target_crs": "EPSG:3857"}}
+    )
+    ((xs, ys),) = calls
+    assert sorted(zip(xs, ys, strict=True)) == sorted([a, b, x, y])
+    for name, (east, north) in (("junction-1", x), ("junction-2", y)):
+        assert physical[name] == {
+            "attrs": {
+                "lat": round(degrees(atan(sinh(north / 6378137))), 5),
+                "lon": round(degrees(east / 6378137), 5),
+            }
+        }
+    assert physical["metro-a-010"]["attrs"]["lon"] == pytest.approx(
+        degrees(a[0] / 6378137), abs=1e-12
+    )
 
 
 def test_census_output_can_be_frozen_and_read_without_the_archives(
@@ -642,7 +680,9 @@ def test_census_only_keeps_road_segments_used_by_routes(supply):
     assert [name for name, row in physical.items() if "segments" in row] == [
         "corridor-010-030-0"
     ]
-    assert {name for name, row in physical.items() if row == {}} == {
+    assert {name for name, row in physical.items() if "ends" not in row} == {
+        "metro-a-010",
+        "metro-c-030",
         "junction-1",
         "junction-2",
     }
