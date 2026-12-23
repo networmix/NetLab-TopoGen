@@ -9,6 +9,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- `wiring` accepts `line_rate` to turn a site budget into equal-speed
+  duplex lines and balance them across edge devices and groups.
 - Recipe runs check model assembly without calling steps twice.
 
 ## [0.10.0] - 2026-12-23

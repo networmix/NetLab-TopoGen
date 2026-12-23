@@ -393,25 +393,40 @@ assert model_document(sized)["network"]["links"]["ab"]["capacity"] == 6400
 
 ## Wire a sized site network
 
-Run `wiring` on a model with plain site links and whole site-link budgets,
+Run `wiring` on a model with plain site links and site-link budgets,
 such as the output of `sizing`. Supply `pop` with a [site blueprint](#site-blueprints)
 name. It defaults to `single_router`. Omit `at` to apply the design to every PoP.
 Pass a list of metro names in `at` to use the design only there and leave
 other PoPs on `single_router`. A blueprint already defined in the model
 can also serve as the PoP design. The output includes the site library.
 
-Wiring keeps each site link as a holder of the same name and endpoints. The
-wires pair devices whose effective `attrs.edge` is true in model address
-order. Site locations and edge marks include inherited values and model
-rules. If one side has more devices,
-the smaller side repeats equally often. The step refuses a link whose sides
-cannot pair this way. Every wire keeps the link kind, metric and physical
-carrier.
+Wiring keeps each site link as a holder of the same name and endpoints.
+Each wire keeps the link kind, metric and physical carrier, including
+counts on named circuits. Devices with effective `attrs.edge: true` can
+terminate these wires. Site locations and edge marks include inherited
+values and model rules. A DC site such as `A/dc` has one device at
+`A/dc/dc/dc`.
 
-Wiring [divides the budget into whole units](#split-a-wire-budget)
-separately for each sending end. The step refuses a fractional budget or a
-direction whose wires do not sum to its budget. It never adjusts the budget
-to fit a design. A DC site such as `A/dc` has one device at `A/dc/dc/dc`.
+By default, the step pairs devices in model address order. If one side
+has fewer devices, it repeats equally often. The step refuses a link whose
+sides cannot pair this way. It [divides the budget into whole units](#split-a-wire-budget)
+separately for each sending end and refuses fractional budgets.
+
+Set `line_rate` to a finite positive speed in the model's rate unit to get
+one wire per full-duplex line. Both directions must have the same positive
+budget, exactly divisible by that speed in decimal arithmetic. For example,
+3,200 Gb/s at 800 Gb/s gives four wires, regardless of the device counts.
+An empty bundle cannot represent a site link. The step refuses zero,
+unequal or indivisible budgets with the link name and budget.
+
+Each site cycles through its edge devices across all incident links.
+It takes one device per parent group in model address order, then the
+second device of each group that has one, and so on. With equal groups
+each link visits every group before repeating one. Each link uses as many
+distinct devices as its line count allows. Total external line counts at
+one site differ by at most one per device. The step orders site pairs by
+node declaration order and breaks ties by kind, budget, directional metric,
+carrier and finally link name. Reordering link declarations has no effect.
 
 A demand end written directly as a DC site address, a one-address list or
 `{nodes: address}` follows the DC device. The step preserves the form, rate
@@ -446,6 +461,14 @@ capacity = links.effective("capacity").value
 assert capacity.decode(links.rows(["ab"])) == [3200]
 wires = model_document(model)["network"]["links"]["ab"]["links"]
 assert capacity.decode(links.rows([f"ab/{name}" for name in wires])) == [200] * 16
+
+fixed, _ = run(
+    [{"wiring": {"pop": "clos_l16_s4", "line_rate": 800}}],
+    steps={"wiring": wiring},
+    start=build_model(sized),
+)
+bundle = model_document(fixed)["network"]["links"]["ab"]["links"]
+assert [wire["capacity"] for wire in bundle.values()] == [800] * 4
 ```
 
 ## Equip a wired network
