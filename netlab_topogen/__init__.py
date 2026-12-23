@@ -6,6 +6,7 @@ from ._geography import geography as geography
 from ._ports import ports as ports
 from ._recipe import RecipePosition as RecipePosition
 from ._recipe import Step as Step
+from ._recipe import add as add
 from ._recipe import run as run
 from ._site_links import site_links as site_links
 from ._sites import sites as sites
@@ -17,6 +18,7 @@ from ._wiring import wiring as wiring
 __all__ = [
     "RecipePosition",
     "Step",
+    "add",
     "equipment",
     "geography",
     "geography_from_census",

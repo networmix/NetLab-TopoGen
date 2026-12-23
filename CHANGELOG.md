@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- `add` inserts model declarations inline or from a captured file at any recipe step.
+
 ### Fixed
 
 - **Length units**. Use resolved length units for geography imports,
