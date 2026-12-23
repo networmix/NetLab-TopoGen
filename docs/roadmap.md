@@ -73,5 +73,11 @@ Not scheduled. One entry per item: what it is, and why it is not scheduled or wh
   numbering of RFC 7938 §3.2. Readers that order a fabric by tier, such as NetLab's plan views, read `attrs.tier` when
   it is declared and otherwise infer tiers from the Clos structure, which covers only Clos shapes; no generated model
   declares a tier today. Worth doing once NetLab publishes its attribute convention, so the numbering matches it.
+- **Device groups of unequal size**: a user wants every site link to survive the loss of one device group. Wiring
+  promises to visit every group before repeating one only for equal groups
+  ([wiring](recipes.md#wire-a-sized-site-network)). With groups of one and three devices the cycle is `a[1], b[1],
+  b[2], b[3]` (`_device_cycle` in `netlab_topogen/_wiring.py`), so a link of two lines can end on `b[2]` and `b[3]`
+  alone. Taking a device of the smaller group more often would break the even line count per device, so first decide
+  which of the two matters more.
 - **Publishing trigger instructions**: document package publication from a published GitHub release and the manual Test
   PyPI path, matching `.github/workflows/publish.yml`; defer to the next release-instruction update.
