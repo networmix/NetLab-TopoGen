@@ -68,6 +68,6 @@ def main() -> None:
             ],
             steps={"census": geography_from_census},
         )
-        args.output.write_text(write_model(model), encoding="utf-8")
+        args.output.write_text(write_model(model, compact=True), encoding="utf-8")
     except (OSError, ValueError) as error:
         parser.exit(1, f"{parser.prog}: {error}\n")

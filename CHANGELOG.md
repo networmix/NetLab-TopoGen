@@ -19,6 +19,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- **Model documents**. Trace input and output digests and CLI model output use compact JSON.
+
 - **BREAKING — Traffic replay**. `traffic(file=...)` requires literal demands
   and matching resolved rate units, plus matching resolved length units when
   demands carry `attrs.euclidean_distance`. Materialize matrices that use

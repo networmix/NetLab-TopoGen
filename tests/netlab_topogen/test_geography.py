@@ -174,7 +174,7 @@ def test_geography_only_replaces_physical_and_records_exact_input_bytes(tmp_path
         assert entry["input_digests"] == {"file": "sha256:" + sha256(data).hexdigest()}
         assert entry["output_digest"] == (
             "sha256:"
-            + sha256(b"physical:\n  A: {}\nnetwork:\n  nodes:\n    D: {}\n").hexdigest()
+            + sha256(b'{"physical":{"A":{}},"network":{"nodes":{"D":{}}}}').hexdigest()
         )
         records.append(entry)
     assert records[0] == records[1]

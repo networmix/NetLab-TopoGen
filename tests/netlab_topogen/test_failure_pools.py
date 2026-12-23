@@ -133,7 +133,7 @@ def test_stub_records_failure_pools(single, device, card, fabric, plain):
     assert document["failures"] == original["failures"]
     assert (
         entry["output_digest"]
-        == "sha256:" + sha256(write_model(model).encode()).hexdigest()
+        == "sha256:" + sha256(write_model(model, compact=True).encode()).hexdigest()
     )
 
     (row,) = model.failures.rows(["cut"])

@@ -141,6 +141,11 @@ def written(value):
     return write_model(model).encode("utf-8")
 
 
+def model_digest(yaml_bytes):
+    model = build_model(yaml.safe_load(yaml_bytes))
+    return digest(write_model(model, compact=True).encode("utf-8"))
+
+
 def keep(model, **_):
     return model
 
@@ -190,16 +195,16 @@ def test_fork_steps_return_full_models_and_ordered_record():
         {
             "name": "geography",
             "parameters": {"xb": 30},
-            "input_digest": digest(b"{}\n"),
+            "input_digest": model_digest(b"{}\n"),
             "input_digests": {},
-            "output_digest": digest(FORK),
+            "output_digest": model_digest(FORK),
         },
         {
             "name": "links",
             "parameters": {"capacity": 10},
-            "input_digest": digest(FORK),
+            "input_digest": model_digest(FORK),
             "input_digests": {},
-            "output_digest": digest(WITH_LINKS),
+            "output_digest": model_digest(WITH_LINKS),
             "failure_pools": {
                 "segment": 0,
                 "segment_length": 0,
@@ -227,7 +232,9 @@ def test_each_step_receives_the_previous_steps_model():
     assert seen[1] is final
     assert model_document(seen[0]) == yaml.safe_load(FORK)
     # A step that returns its input keeps the written digest.
-    assert entries[1]["input_digest"] == entries[1]["output_digest"] == digest(FORK)
+    assert (
+        entries[1]["input_digest"] == entries[1]["output_digest"] == model_digest(FORK)
+    )
 
 
 def test_run_itself_builds_no_model_from_a_start():
@@ -250,7 +257,7 @@ def test_run_itself_builds_no_model_from_a_start():
     with pytest.MonkeyPatch.context() as patch:
         patch.setattr(recipe_module, "build_model", refuse)
         final, (entry,) = run(LINKS, steps=steps, start=start)
-    assert entry["input_digest"] == digest(FORK)
+    assert entry["input_digest"] == model_digest(FORK)
     assert written(final) == WITH_LINKS
 
 
@@ -344,7 +351,7 @@ def test_equivalent_spellings_are_allowed_without_writes(before, after):
     )
     expected = b"physical:\n  A:\n    attrs:\n      kind: metro\n"
     assert written(result) == expected
-    assert entry["input_digest"] == entry["output_digest"] == digest(expected)
+    assert entry["input_digest"] == entry["output_digest"] == model_digest(expected)
 
 
 @pytest.mark.parametrize(
@@ -384,8 +391,12 @@ def test_changing_a_numeric_vars_key_requires_writes(
         expected = f"vars:\n  schedule:\n    {new_text}: east\n".encode()
         assert seen == [(float, new_text)]
         assert written(result) == expected
-        assert changed["input_digest"] == digest(original)
-        assert changed["output_digest"] == observed["input_digest"] == digest(expected)
+        assert changed["input_digest"] == model_digest(original)
+        assert (
+            changed["output_digest"]
+            == observed["input_digest"]
+            == model_digest(expected)
+        )
     else:
         with pytest.raises(ValueError) as error:
             run(recipe, steps=steps, start=start)
@@ -474,9 +485,9 @@ def test_steps_that_keep_their_model_reuse_the_written_digest(monkeypatch):
     start = build_model(yaml.safe_load(FORK))
     writes = []
 
-    def written_once(model):
+    def written_once(model, *, compact):
         writes.append(model)
-        return write_model(model)
+        return write_model(model, compact=compact)
 
     monkeypatch.setattr(recipe_module, "write_model", written_once)
     after, entries = run(
@@ -485,8 +496,8 @@ def test_steps_that_keep_their_model_reuse_the_written_digest(monkeypatch):
     assert after is start
     assert writes == [start]
     assert [(entry["input_digest"], entry["output_digest"]) for entry in entries] == [
-        (digest(FORK), digest(FORK)),
-        (digest(FORK), digest(FORK)),
+        (model_digest(FORK), model_digest(FORK)),
+        (model_digest(FORK), model_digest(FORK)),
     ]
 
 
@@ -545,7 +556,9 @@ def test_file_backed_recipe_keeps_digests_without_reparsing_written_yaml(
         start=initial_model,
     )
     initial, middle, final = [
-        "sha256:" + sha256(written(value)).hexdigest() for value in expected
+        "sha256:"
+        + sha256(write_model(build_model(value), compact=True).encode()).hexdigest()
+        for value in expected
     ]
     assert model_document(model) == expected[-1]
     assert first["input_digest"] == initial
@@ -738,7 +751,9 @@ def test_written_form_preserves_values_types_and_order():
         bool,
         str,
     ]
-    assert entry["input_digest"] == entry["output_digest"] == digest(written(start))
+    assert (
+        entry["input_digest"] == entry["output_digest"] == model_digest(written(start))
+    )
 
 
 def test_start_from_saved_or_passed_model_yields_the_same_final_bytes(tmp_path):
@@ -750,7 +765,9 @@ def test_start_from_saved_or_passed_model_yields_the_same_final_bytes(tmp_path):
         resumed, record = run(LINKS, steps={"links": STEPS["links"]}, start=start)
         assert written(resumed) == written(full) == WITH_LINKS
         assert record == full_record[1:]
-        assert record[0]["input_digest"] == previous["output_digest"] == digest(FORK)
+        assert (
+            record[0]["input_digest"] == previous["output_digest"] == model_digest(FORK)
+        )
 
 
 def test_wiring_reads_the_same_nested_tags_full_and_resumed(tmp_path):
@@ -807,7 +824,7 @@ def test_wiring_reads_the_same_nested_tags_full_and_resumed(tmp_path):
         assert (
             record[0]["input_digest"]
             == previous["output_digest"]
-            == digest(saved.read_bytes())
+            == model_digest(saved.read_bytes())
         )
 
 
@@ -816,7 +833,7 @@ def test_geography_change_has_a_new_output_digest_and_written_bytes_are_stable()
     for xb, expected in ((30, FORK), (31, FORK.replace(b"length: 30", b"length: 31"))):
         model, (entry,) = run([{"geography": {"xb": xb}}], steps=STEPS)
         wired, _ = run(LINKS, start=model, steps=STEPS)
-        assert entry["output_digest"] == digest(expected)
+        assert entry["output_digest"] == model_digest(expected)
         assert written(model) == expected
         for output in (model, wired):
             first = written(output)

@@ -79,7 +79,7 @@ def _digest(data: bytes) -> str:
 
 
 def _written_digest(model: Model) -> str:
-    return _digest(write_model(model).encode("utf-8"))
+    return _digest(write_model(model, compact=True).encode("utf-8"))
 
 
 def _start(start: Model | None) -> Model:

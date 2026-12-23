@@ -62,7 +62,7 @@ as plain JSON data, and `input_digests` keyed by file parameter name. File
 digests cover the bytes passed to the step, not the paths. The
 `input_digest` and `output_digest` identify the models before and after
 the step by their written documents. Both cover the UTF-8 bytes from NetLab-Model's
-`write_model`. All digests are SHA-256 with a `sha256:` prefix.
+`write_model(model, compact=True)`. All digests are SHA-256 with a `sha256:` prefix.
 
 NetLab-Model reads saved geography and traffic directly from those captured
 bytes and reports refusals under the original filename.
@@ -77,7 +77,7 @@ recipe: the model a previous run returned, or one you built with
 locations). Several recipes can share a prefix by starting from the same
 returned model. Each run leaves its input model intact. The record describes only the
 steps actually run. When continuing from a returned model or from its output
-saved with `write_model`, the first `input_digest` matches the previous run's
+saved with `write_model(model, compact=True)`, the first `input_digest` matches the previous run's
 last `output_digest`.
 
 The final step's record entry includes `failure_pools`. TopoGen calls
