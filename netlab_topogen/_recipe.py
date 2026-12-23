@@ -11,13 +11,18 @@ from pathlib import Path
 from typing import NotRequired, TypedDict, cast
 
 from netlab_model import (
+    Document,
+    Index,
     Model,
+    Place,
+    Refused,
     build_model,
     model_document,
     read_document,
     write_model,
 )
 
+from ._add import SECTIONS, Origins, insert
 from ._failure_pools import FailurePools, failure_pools
 
 _Document = dict[str, object]
@@ -63,6 +68,21 @@ class Step:
 class _ModelFileStep(Step):
     def _file_argument(self, path: str | Path, data: bytes) -> Model:
         return build_model(read_document(data, name=str(path)))
+
+
+class _AddStep(Step):
+    def _file_argument(self, path: str | Path, data: bytes) -> Document:
+        return read_document(data, name=str(path))
+
+    def _file_parameters(self, parameters: _Parameters) -> tuple[str, ...]:
+        if "file" not in parameters:
+            return ()
+        if len(parameters) != 1:
+            raise ValueError("add file cannot be combined with inline sections")
+        return self.files
+
+
+add: Step = _AddStep(insert, writes=SECTIONS, files=("file",))
 
 
 class _StepRecord(TypedDict):
@@ -210,11 +230,14 @@ def _run_steps(
     steps: Mapping[str, Step],
     start: Model | None,
     prefix: Sequence[_StepRecord] = (),
+    origins: Origins | None = None,
     checkpoint: Callable[[Model, list[_StepRecord]], None] | None = None,
 ) -> tuple[Model, list[_StepRecord]]:
     if isinstance(recipe, (Mapping, Set, str, bytes)):
         raise ValueError("recipe must be an ordered iterable of step entries")
     model = _start(start)
+    if origins is None and any(isinstance(s, _AddStep) for s in steps.values()):
+        origins = Origins(model)
     del start
     document: _Document | None = None
     record = [step.copy() for step in prefix]
@@ -248,7 +271,17 @@ def _run_steps(
                 if _section(document, section) is _MISSING:
                     raise ValueError(f"missing required section {section!r}")
             arguments, recorded, input_digests = _arguments(parameters, step)
-            after = step.function(model, **arguments)
+            position = Place("<recipe>", key_path=("recipe", Index(index), name))
+            file = arguments.get("file") if isinstance(step, _AddStep) else None
+            try:
+                after = step.function(model, **arguments)
+            except Refused as error:
+                if origins is None or not isinstance(step, _AddStep):
+                    raise
+                rules = model_document(model).get("rules", [])
+                raise origins.locate(
+                    error, position, file, len(cast(list, rules))
+                ) from error
             del arguments
             if not isinstance(after, Model):
                 raise TypeError(
@@ -260,6 +293,8 @@ def _run_steps(
                     document = cast(_Document, model_document(model))
                 next_document = cast(_Document, model_document(after))
                 _check_writes(document, next_document, step.writes)
+                if origins is not None:
+                    origins.remember(document, next_document, position, file)
                 model, document = after, next_document
                 output_digest = _written_digest(model)
         except Exception as exc:

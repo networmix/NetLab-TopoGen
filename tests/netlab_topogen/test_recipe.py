@@ -169,6 +169,7 @@ def test_public_recipe_exports_after_cli_and_geography_imports():
     assert set(scope) - {"__builtins__"} == {
         "RecipePosition",
         "Step",
+        "add",
         "equipment",
         "geography",
         "geography_from_census",

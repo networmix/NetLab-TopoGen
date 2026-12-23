@@ -6,6 +6,30 @@ Use the [runner and custom steps](#model-recipes) to turn
 [add demands and size links](#generate-or-replay-traffic), or
 [wire and equip sites](#wire-a-sized-site-network).
 
+## Add model declarations
+
+Use `add` after the records it refers to exist. For example, put your own
+demands between site generation and sizing. Each step validates the combined
+model. Names must be new within their section (nodes and links are separate).
+Rules append in order. A duplicate reports the old and new declaration paths,
+including declarations from files in a shared recipe prefix.
+
+```python
+from netlab_model import build_model
+from netlab_topogen import add, run
+
+start = build_model({"network": {"nodes": {"A": {}, "B": {}}}})
+model, trace = run(
+    [{"add": {"demands": {"d": {"source": "A", "destination": "B", "rate": 2}}}}],
+    steps={"add": add},
+    start=start,
+)
+```
+
+Use `{"add": {"file": "demands.yaml"}}` to read the sections from a file.
+The file can refer to the current model. The step records its input digest.
+Supply either the file or inline sections in each call.
+
 ## Model recipes
 
 A recipe is an ordered list of named calls. Supply the step definitions with

@@ -14,8 +14,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   place that its share of the road length gives between them. Each metro has
   its Census area name in `attrs.name`. An area name with a dollar sign is
   refused, because a model would read a variable there.
+- `add` inserts model declarations inline or from a captured file at any recipe step.
 
 ### Fixed
+
+- Preserve the original declaration location when resuming before an `add` step.
 
 - **Length units**. Use resolved length units for geography imports,
   Census generation, site-link metrics and gravity and hose distances.
