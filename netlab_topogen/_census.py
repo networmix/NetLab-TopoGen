@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 from collections.abc import Mapping
+from fractions import Fraction
 from functools import lru_cache
 from importlib.resources import files
 from pathlib import Path
@@ -23,6 +24,8 @@ if TYPE_CHECKING:
     from ._corridors import CorridorPath, PathId
     from ._metro_clusters import MetroCluster
 
+# A map of a country shows 500 m as less than a pixel.
+_PLACE_TOLERANCE_M = 500
 _ARCHIVE_NAMES = ("uac_polygons", "tiger_roads", "conus_boundary")
 
 
@@ -48,6 +51,12 @@ def _settings_validator() -> Validator:
     return recipe_validator(schema)
 
 
+def _length(edge: Mapping[str, Any]) -> Fraction:
+    """The exact length of a road edge in kilometres."""
+    parts = edge["length_parts"] if "length_parts" in edge else [edge["length"]]
+    return sum((decimal(float(part)) for part in parts), Fraction())
+
+
 def _physical(
     graph: nx.Graph,
     metros: list[MetroCluster],
@@ -57,6 +66,8 @@ def _physical(
     units_per_kilometre: int,
 ) -> dict[str, object]:
     from pyproj import Transformer
+
+    from ._road_places import places_to_keep
 
     used_edges = {
         (min(u, v), max(u, v)) for path in paths.values() for u, v in path.edges
@@ -71,6 +82,16 @@ def _physical(
     xs, ys = zip(*points, strict=True)
     lons, lats = geographic.transform(xs, ys, errcheck=True)
     coordinates = dict(zip(points, zip(lons, lats, strict=True), strict=True))
+    # Five decimal places give a step of at most 1.12 m on either axis.
+    written = {
+        point: (lon, lat) if point in centres else (round(lon, 5), round(lat, 5))
+        for point, (lon, lat) in coordinates.items()
+    }
+    lengths = {
+        edge: float(_length(graph.edges[edge]) * units_per_kilometre)
+        for edge in used_edges
+    }
+    located = places_to_keep(lengths, coordinates, written, centres, _PLACE_TOLERANCE_M)
     metro_names = {}
     places = {}
     circles = []
@@ -90,11 +111,14 @@ def _physical(
                 "radius": float(radius * units_per_kilometre),
             }
         }
-    for i, point in enumerate(junctions, start=1):
-        places[point] = name = f"junction-{i}"
-        lon, lat = coordinates[point]
-        # Five decimal places give a step of at most 1.12 m on either axis.
-        physical[name] = {"attrs": {"lat": round(lat, 5), "lon": round(lon, 5)}}
+    names = {point: f"junction-{i}" for i, point in enumerate(junctions, start=1)}
+    places.update(names)
+    # Model reads runs of equal shape together, so the located places come first.
+    for point in junctions:
+        if point in located:
+            lon, lat = written[point]
+            physical[names[point]] = {"attrs": {"lat": lat, "lon": lon}}
+    physical.update((names[point], {}) for point in junctions if point not in located)
 
     # A carrier lies in every metro whose circle holds either of its ends,
     # measured in the projected plane.
@@ -116,13 +140,9 @@ def _physical(
         attrs: dict[str, object] = {"kind": kind}
         if metros_around := sorted(within[u] | within[v]):
             attrs["metros"] = metros_around
-        if "length_parts" in edge:
-            length = sum(decimal(float(part)) for part in edge["length_parts"])
-        else:
-            length = decimal(float(edge["length"]))
         physical[name] = {
             "ends": [places[u], places[v]],
-            "length": float(length * units_per_kilometre),
+            "length": lengths[u, v],
             "attrs": attrs,
         }
         carriers[u, v] = carriers[v, u] = name

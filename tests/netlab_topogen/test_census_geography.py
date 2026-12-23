@@ -354,9 +354,10 @@ def test_census_tags_only_cities_as_metros(fork_archives):
         name: row for name, row in physical.items() if name.startswith("junction-")
     }
     assert set(junctions) == {"junction-1", "junction-2"}
-    for row in junctions.values():
-        assert row.keys() == {"attrs"}
-        assert row["attrs"].keys() == {"lat", "lon"}
+    # The routes to b and c part at y. x lies on the straight road from a to y.
+    assert junctions["junction-1"] == {}
+    assert junctions["junction-2"].keys() == {"attrs"}
+    assert junctions["junction-2"]["attrs"].keys() == {"lat", "lon"}
 
 
 def test_census_writes_each_centre_only_in_geographic_degrees(fork_archives):
@@ -383,10 +384,10 @@ def test_census_transforms_all_places_together_and_rounds_only_junctions(
 ):
     from pyproj import Transformer
 
-    # Metres in Web Mercator. Both junctions have distinct, nonzero axes.
+    # Metres in Web Mercator. Both junctions are far off the line from a to b.
     a, b = (-3210.0, 1000.0), (6000.0, 4000.0)
-    x, y = (-1230.0, 1200.0), (3210.0, 3400.0)
-    roads = [(x, y, 5)]
+    x, y = (-3000.0, 4000.0), (5500.0, 1000.0)
+    roads = [(x, y, 9.1)]
     archives = supply({"010": ("a", a), "020": ("b", b)}, roads)
     transform = Transformer.transform
     calls = []

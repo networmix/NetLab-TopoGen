@@ -130,13 +130,20 @@ select distinct areas. City names use the Census area name and code.
 Each metro records its ring radius in `attrs.radius` in the model's length
 unit. The site-links step uses it to give local cables their lengths.
 
-Each metro centre and each retained road junction (`junction-N`) has
-numeric `attrs.lat` and `attrs.lon` in WGS 84 degrees. Metro centres keep
-their full precision. Junctions use five decimal places, a step of at most
-1.12 m on either axis and a rounding error of at most 0.8 m per point.
-These coordinates locate the ends of the retained segments on a map.
-The step measures lengths in the projected plane before rounding coordinates.
-A geodesic between the displayed ends can therefore exceed the stored length.
+Each metro centre has `attrs.lat` and `attrs.lon` in WGS 84 degrees at
+full precision. A road junction (`junction-N`) has them only where a map
+needs them: at every fork, and at the bends that keep the roads in place.
+Any other junction is written as `{}`. Its place follows from the lengths:
+
+- Follow the road both ways to the nearest places with coordinates.
+- Take the junction's share of the road length between them.
+- Go that share of the great circle from one to the other.
+
+This place is within 500 m of the junction. The limit counts the rounding of
+the written coordinates to five decimal places, at most 0.8 m per point.
+Which junctions have coordinates depends on the retained roads, not on the
+order of the corridors. The step measures lengths in the projected plane, so
+a great circle between two written places can exceed the stored length.
 
 Roads and access fibres enter only the corridors that use them. A city
 point already on a highway vertex needs no separate access carrier.
