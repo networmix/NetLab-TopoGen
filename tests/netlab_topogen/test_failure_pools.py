@@ -10,6 +10,7 @@ from netlab_model import (
     Refused,
     ask,
     build_model,
+    cause_labels,
     model_document,
     select,
     write_model,
@@ -357,7 +358,10 @@ def test_record_keeps_a_wildcard_failure_question_runnable():
     assert write_model(model) == write_model(build_model(start))
     (study,) = ask(model, "q").studies
     assert study.name == "cut"
-    assert study.cases.causes == ((), (("cut", "P"),))
+    assert tuple(cause_labels(model, cause) for cause in study.cases.causes) == (
+        (),
+        (("cut", "P"),),
+    )
     assert entry["failure_pools"]["segment_length"] == 40
 
 

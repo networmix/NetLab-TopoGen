@@ -10,6 +10,7 @@ from netlab_model import (
     Refused,
     ask,
     build_model,
+    cause_labels,
     model_document,
     read_model,
     select,
@@ -138,7 +139,8 @@ def failed_links(network_model, carrier):
     )
     (study,) = ask(model, "q").studies
     cases = study.cases
-    cut = cases.causes.index((("cut", carrier),))
+    labels = [cause_labels(model, cause) for cause in cases.causes]
+    cut = labels.index((("cut", carrier),))
     return set(model.links.address(cases.links.targets_at(cut)))
 
 

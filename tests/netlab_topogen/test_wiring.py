@@ -15,6 +15,7 @@ from netlab_model import (
     ask,
     attach,
     build_model,
+    cause_labels,
     model_document,
     read_model,
     resolved_network,
@@ -150,7 +151,8 @@ def _wires_over(model, carrier):
 def _failed_wires(model, target):
     (study,) = ask(model, "check").studies
     cases = study.cases
-    loss = cases.causes.index((("cut", target),))
+    labels = [cause_labels(model, cause) for cause in cases.causes]
+    loss = labels.index((("cut", target),))
     forwards = model.links.column("forwards")
     return {
         model.links.addresses[row]

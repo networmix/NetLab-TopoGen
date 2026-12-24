@@ -7,7 +7,7 @@ from json import dumps
 from pathlib import Path
 
 import pytest
-from netlab_model import Refused, ask, build_model, model_document, select
+from netlab_model import Refused, ask, build_model, cause_labels, model_document, select
 
 from netlab_topogen import geography, run
 
@@ -125,9 +125,12 @@ physical:
 """,
         encoding="utf-8",
     )
-    _, cases = cut_cases(path, ("ab", "ac", "bc"))
+    model, cases = cut_cases(path, ("ab", "ac", "bc"))
     assert len(cases.causes) == 5
-    assert dict(zip(cases.causes, cases.chances, strict=True)) == {
+    assert {
+        cause_labels(model, cause): chance
+        for cause, chance in zip(cases.causes, cases.chances, strict=True)
+    } == {
         (): 0,
         (("cut", "s-ax"),): Fraction(1, 13),
         (("cut", "s-xb"),): Fraction(3, 13),
@@ -140,7 +143,10 @@ def test_fork_shared_segment_cuts_both_corridors(fork):
     model, cases = cut_cases(fork, ("ab", "ac"))
     assert len(cases.causes) == 4
     actual = {
-        cause: (frozenset(model.links.address(cases.links.targets_at(row))), chance)
+        cause_labels(model, cause): (
+            frozenset(model.links.address(cases.links.targets_at(row))),
+            chance,
+        )
         for row, (cause, chance) in enumerate(
             zip(cases.causes, cases.chances, strict=True)
         )
@@ -573,7 +579,10 @@ physical:
     assert table.effective("length").value.decode(table.rows(["ab", "ac"])) == [33, 13]
     selection = select(model, {"physical": "**", "match": {"attrs.kind": "metro"}})
     assert table.address(selection.rows) == ["A", "B", "C"]
-    assert dict(zip(cases.causes, cases.chances, strict=True)) == {
+    assert {
+        cause_labels(model, cause): chance
+        for cause, chance in zip(cases.causes, cases.chances, strict=True)
+    } == {
         (): 0,
         (("cut", "xb"),): Fraction(3, 4),
         (("cut", "xc"),): Fraction(1, 4),
