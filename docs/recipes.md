@@ -579,12 +579,13 @@ assert [wire["capacity"] for wire in bundle.values()] == [800] * 4
 Run `equipment` after wiring to add platforms to devices and optics to the
 ends of wires between sites. The components must already be in the model's
 `components` section. Use `platforms` to map a device's effective `attrs.role`
-to a platform component. Each matching device gets one platform. Devices
-with no mapping are unchanged.
+to a platform component. Each matching leaf device gets one platform. Devices
+with no mapping are unchanged. Every role in the map must match a leaf device.
 
 Use `optics` to map `local_role->remote_role` to the optic at the local end.
-With a nonempty optics map, every positive-capacity site wire needs an
-assignment at both ends. An optic's `attrs.capacity` must be positive and
+Every role pair in the map must occur on a site wire. With a nonempty map,
+every positive-capacity site wire needs an assignment at both ends.
+An optic's `attrs.capacity` must be positive and
 in the model's rate unit.
 
 Each end gets the smallest whole count that covers the wire's capacity
@@ -659,7 +660,7 @@ resolved capacity and routing metric in both directions. It refuses a
 rewrite that cannot keep those values.
 
 Set `ports_per_card` to map platform component names to positive integer
-card sizes. The map defaults to empty. Platforms outside the map
+card sizes. Use names of platforms installed on devices. The map defaults to empty. Platforms outside the map
 have no line cards. Declare the socket limit with `attrs.ports` and
 the card slot limit with `attrs.slots` on a platform component. Each
 limit is a nonnegative whole count per installed unit. The socket budget

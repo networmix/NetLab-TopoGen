@@ -198,6 +198,15 @@ def test_engine_locates_circuit_loss_below_fixed_resolution():
     assert [study.leaf_value("delivered", case) for case in range(2)] == [[2], [1]]
 
 
+def test_ports_refuses_layouts_for_uninstalled_platforms():
+    document = _pair(3200)
+    document["components"]["SpareRouter"] = {}
+    with pytest.raises(ValueError, match=r"ports_per_card.*'Ruter'.*'SpareRouter'"):
+        _step(
+            document, ports_per_card={"CoreRouter": 32, "SpareRouter": 32, "Ruter": 32}
+        )
+
+
 @pytest.mark.parametrize(
     ("rate", "n", "cards"),
     [(64000, 80, 3), (3200, 4, 1), (1601, 3, 1), (400, 1, 1), (153, 1, 1)],
@@ -223,7 +232,8 @@ def test_one_carrier_per_port(rate, n, cards):
 
 @pytest.mark.parametrize("single", [True, False])
 def test_one_junction_port_or_cable_fails(single):
-    model = _step(_stub(single=single), ports_per_card={"CoreRouter": 4})
+    layout = {"CoreRouter": 4} if single else {}
+    model = _step(_stub(single=single), ports_per_card=layout)
     output = model_document(model)
     assert _outcomes(output, "port") == [(Fraction(1, 8), 5600, 0)] * 8
     assert _outcomes(output, "metro_cable") == [(1, 0, 0)]

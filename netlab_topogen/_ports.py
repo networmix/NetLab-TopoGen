@@ -356,6 +356,14 @@ def _place_ports(
         raise ValueError("ports_per_card must map platform names to positive integers")
 
     links, places, nodes = model.links, model.physical, model.nodes
+    installed = installed_equipment(model) if layouts else ()
+    platforms = {
+        nodes.addresses[use.node]: model.components.addresses[use.component]
+        for use in installed
+        if use.link is None
+    }
+    if unused := layouts.keys() - set(platforms.values()):
+        raise ValueError(f"ports_per_card has no installed platforms: {sorted(unused)}")
     size = decimal(port_size)
     wires = sorted(
         (
@@ -453,10 +461,9 @@ def _place_ports(
     }
     rules = [rule for _, rule in kept]
     card_size = {
-        nodes.addresses[use.node]: layouts[component]
-        for use in installed_equipment(model)
-        if use.link is None
-        and (component := model.components.addresses[use.component]) in layouts
+        node: layouts[component]
+        for node, component in platforms.items()
+        if component in layouts
     }
     used: dict[str, int] = defaultdict(int)
     physical = cast(_Document, proposed["physical"])
