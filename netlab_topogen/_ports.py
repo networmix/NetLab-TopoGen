@@ -208,10 +208,10 @@ def _assignment_places(model: Model, field: str, row: int) -> Iterator[int]:
             yield from _assignment_places(model, f"{field}.{key}", row)
 
 
-def _carrier_rules(document: _Document) -> dict[int, int]:
+def _carrier_rules(document: _Document) -> set[int]:
     variables = cast(Mapping[str, object], document.get("vars", {}))
     return {
-        position: position
+        position
         for position, rule in enumerate(
             cast(list[_Document], document.get("rules", []))
         )
@@ -238,11 +238,14 @@ def _carrier_refusal(position: int, affected: Sequence[str]) -> ValueError:
 
 
 def _refuse_carrier_rules(
-    document: _Document, model: Model, rewritten: set[int], positions: Mapping[int, int]
+    document: _Document,
+    model: Model,
+    rewritten: set[int],
+    positions: set[int] | Mapping[int, int],
 ) -> None:
     rules = cast(list[_Document], document.get("rules", []))
     variables = cast(Mapping[str, object], document.get("vars", {}))
-    for position, original in positions.items():
+    for position in sorted(positions):
         rule = rules[position]
         origin = ("rules", Index(position))
         fields = cast(_Document, rule["set"])
@@ -266,6 +269,7 @@ def _refuse_carrier_rules(
             else:
                 affected.update(rewritten.intersection(selected.rows))
         if affected:
+            original = position if isinstance(positions, set) else positions[position]
             raise _carrier_refusal(
                 original, [model.links.identity(row) for row in sorted(affected)]
             )

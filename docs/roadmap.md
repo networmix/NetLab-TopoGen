@@ -55,7 +55,6 @@ available until its row says so.
 | RECIPE-PORTS | Add physical port circuits under metro cables and corridors. Assign ports to declared line-card layouts in wire-name order and check each platform's socket and slot limits. | RECIPE-EQUIPMENT | not needed | implemented | [Ports recipe](recipes.md#place-ports-and-line-cards), [port tests](../tests/netlab_topogen/test_ports.py) |
 | RECIPE-FAILURE-POOLS | Record the resolved failure pools and total highway segment length on the final build-record entry. Report a missing segment length at that entry. | RECIPE-PORTS | not needed | implemented | [Build records](recipes.md#model-recipes), [pool tests](../tests/netlab_topogen/test_failure_pools.py) |
 | RECIPE-PARITY | Check four packaged designs against fixed device counts, wire pairs, metrics and capacities. | RECIPE-WIRING | not needed | implemented | [Design wiring tests](../tests/netlab_topogen/test_wiring.py), [site blueprint tests](../tests/netlab_topogen/test_site_blueprints.py) |
-| LEGACY-SCENARIO-REMOVAL | Generate NetLab-Model documents from recipes and Census geography from the command line. | RECIPE-PARITY | not needed | implemented | [Recipe API](recipes.md#model-recipes), [Census command](geography.md#download-the-geographic-data) |
 
 ## Deferred
 

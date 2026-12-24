@@ -181,13 +181,9 @@ def test_fabric(tmp_path, design):
         ) == expected_total[design]
 
 
-@pytest.mark.parametrize(
-    "name",
-    ["SingleRouter", "Clos_L16_S4", "Dragonfly_A3H2G7", "DragonFly_CustomG4"],
-)
-def test_legacy_names_are_unknown(tmp_path, name):
-    with pytest.raises(Refused, match=rf"^unknown blueprint '{name}' \("):
-        _read(tmp_path, {"nodes": {"site": {"blueprint": name}}})
+def test_unknown_blueprint_is_refused(tmp_path):
+    with pytest.raises(Refused, match=r"^unknown blueprint 'missing_site_design' \("):
+        _read(tmp_path, {"nodes": {"site": {"blueprint": "missing_site_design"}}})
 
 
 def test_docs_site_blueprints_example(tmp_path, monkeypatch):
