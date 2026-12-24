@@ -479,14 +479,17 @@ def _matrix(
     rates: Iterator[tuple[int, int, int, Fraction]],
     distances: _Distances | None = None,
     units_per_kilometre: int = 1,
+    *,
+    pair_sets: bool,
 ) -> _Matrix:
-    """Write a set for each pair of DCs, with both directions and every priority.
+    """Write a demand for each direction and priority.
 
-    A rule on the sets then reaches a pair as a whole: an uncertain scale draws
-    one factor for all of its traffic.
+    With ``pair_sets`` those of one pair of DCs form a set. A rule on the sets then
+    reaches a pair as a whole: an uncertain scale draws one factor for its traffic.
     """
-    pairs: dict[tuple[int, int], dict[str, dict[str, object]]] = {}
-    for priority, i, j, rate in rates:
+    matrix = {}
+    pairs: dict[_Pair, dict[str, object]] = {}
+    for index, (priority, i, j, rate) in enumerate(rates, 1):
         value = rate.numerator if rate.denominator == 1 else float(rate)
         entry: dict[str, object] = {
             "source": dcs[i].address,
@@ -498,12 +501,15 @@ def _matrix(
             entry["attrs"] = {
                 "euclidean_distance": math.ceil(distances[i][j] * units_per_kilometre)
             }
+        matrix[f"pair-{index}"] = entry
         way = "there" if i < j else "back"
         pairs.setdefault((min(i, j), max(i, j)), {})[f"{way}-p{priority}"] = entry
-    return {
-        f"pair-{index}": {"demands": demands}
-        for index, demands in enumerate(pairs.values(), 1)
-    }
+    if pair_sets:
+        return {
+            f"pair-{index}": {"demands": demands}
+            for index, demands in enumerate(pairs.values(), 1)
+        }
+    return matrix
 
 
 def _generate(
@@ -514,6 +520,7 @@ def _generate(
     dc_power: dict[str, int | float],
     rate_per_power: int | float,
     matrix: str = "default",
+    pair_sets: bool = False,
     priority_ratios: dict[str, int | float] | None = None,
     samples: int = 1,
     rounding: float = 0.0,
@@ -529,6 +536,8 @@ def _generate(
         raise ValueError("seed must be an integer")
     if not isinstance(matrix, str) or not matrix:
         raise ValueError("matrix must be a nonempty string")
+    if not isinstance(pair_sets, bool):
+        raise ValueError("pair_sets must be a boolean")
     _positive_integer(samples, "samples")
     rate = decimal(_number(rate_per_power, "rate_per_power"))
     step = decimal(_number(rounding, "rounding"))
@@ -553,7 +562,9 @@ def _generate(
     if model == "uniform":
         if target_crs is not None or coordinate_precision is not None:
             raise ValueError("uniform does not project metro centres")
-        rows = _matrix(dcs, _uniform_rates(len(dcs), offer, shares))
+        rows = _matrix(
+            dcs, _uniform_rates(len(dcs), offer, shares), pair_sets=pair_sets
+        )
         return {matrix: {"demands": rows}} if rows else {}
 
     project, precision = _projector(target_crs, coordinate_precision)
@@ -579,7 +590,7 @@ def _generate(
             rng=random.Random(seed),
             sigma=decimal(g.jitter_stddev),
         )
-        rows = _matrix(dcs, rates, distances, units_per_kilometre)
+        rows = _matrix(dcs, rates, distances, units_per_kilometre, pair_sets=pair_sets)
         return {matrix: {"demands": rows}} if rows else {}
 
     # Fit the shape at unit total, independently of the offer.
@@ -593,7 +604,7 @@ def _generate(
             pairs = _hose_pairs(dcs, distances, h, margins, rng, keep)
         name = matrix if samples == 1 else f"{matrix}_{sample}"
         rates = _pair_rates(pairs, offer, shares, step, rounding_policy)
-        rows = _matrix(dcs, rates, distances, units_per_kilometre)
+        rows = _matrix(dcs, rates, distances, units_per_kilometre, pair_sets=pair_sets)
         if rows:
             matrices[name] = {"demands": rows}
     return matrices

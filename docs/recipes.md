@@ -257,10 +257,11 @@ model's length unit (default 1 km or 1,000 m). The output attribute
 `attrs.euclidean_distance` rounds the effective distance up to a whole model
 length unit.
 
-Set `matrix` to name the demand set. It holds one set for each pair of DCs,
-`pair-1`, `pair-2` and so on, with a demand for each direction and priority, such
-as `there-p0` and `back-p0`. A rule on the pairs treats all traffic of a pair
-alike. This one draws one growth factor for each pair:
+Set `matrix` to name the demand set. It holds the demands `pair-1`, `pair-2` and
+so on, one for each direction and priority. With `pair_sets: true` each of these
+is a set instead, with all traffic of one pair of DCs, such as `there-p0` and
+`back-p0`. A rule on the sets then treats a pair as a whole. This one draws one
+growth factor for each pair:
 
 ```yaml
 rules:
@@ -318,10 +319,8 @@ model, _ = run(
     start=start,
 )
 demands = model_document(model)["demands"]
-pairs = demands["default"]["demands"].values()
-rows = [row for pair in pairs for row in pair["demands"].values()]
-assert len(pairs) == 3 and len(rows) == 6
-assert all(row["rate"] == 100 for row in rows)
+rows = demands["default"]["demands"].values()
+assert len(rows) == 6 and all(row["rate"] == 100 for row in rows)
 matrix = Path("matrix.yaml")
 matrix.write_text(write_model(model), encoding="utf-8")
 restored, _ = run(

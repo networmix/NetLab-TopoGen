@@ -526,20 +526,16 @@ def test_toy_pairs_41_wires_and_preserves_every_site_link():
         assert document["physical"] == original["physical"]
         assert document["demands"]["default"]["demands"] == {
             "pair-1": {
-                "demands": {
-                    "there-p0": {
-                        "source": "A/dc/dc/dc",
-                        "destination": "B/dc/dc/dc",
-                        "priority": 0,
-                        "rate": 2.5,
-                    },
-                    "back-p0": {
-                        "source": "B/dc/dc/dc",
-                        "destination": "A/dc/dc/dc",
-                        "priority": 0,
-                        "rate": 2.5,
-                    },
-                }
+                "source": "A/dc/dc/dc",
+                "destination": "B/dc/dc/dc",
+                "priority": 0,
+                "rate": 2.5,
+            },
+            "pair-2": {
+                "source": "B/dc/dc/dc",
+                "destination": "A/dc/dc/dc",
+                "priority": 0,
+                "rate": 2.5,
             },
         }
         network = resolved_network(model)

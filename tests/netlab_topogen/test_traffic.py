@@ -57,8 +57,7 @@ def power(names="ABC", mw=110):
 
 
 def matrix(document, name="default"):
-    pairs = document["demands"][name]["demands"].values()
-    return [row for pair in pairs for row in pair["demands"].values()]
+    return list(document["demands"][name]["demands"].values())
 
 
 def rates(rows):
@@ -110,9 +109,36 @@ def test_uniform_reports_rates_in_the_documents_unit_and_splits_by_priority():
     assert document["units"] == start["units"]
 
 
+def test_without_pair_sets_each_direction_and_priority_is_a_demand():
+    start, shares = site_model("ABC"), {"0": 0.25, "2": 0.75}
+    flat, _ = generate(start, power("ABC"), priority_ratios=shares)
+    sets, _ = generate(start, power("ABC"), priority_ratios=shares, pair_sets=True)
+    ways = [(a, b) for a in "ABC" for b in "ABC" if a != b]
+    demands = flat["demands"]["default"]["demands"]
+    assert [
+        (name, row["source"], row["destination"], row["priority"])
+        for name, row in demands.items()
+    ] == [
+        (f"pair-{index}", f"{a}/dc", f"{b}/dc", priority)
+        for index, (priority, (a, b)) in enumerate(
+            ((priority, way) for priority in (0, 2) for way in ways), 1
+        )
+    ]
+    # Both ways of writing hold the same demands.
+    grouped = [
+        row
+        for pair in sets["demands"]["default"]["demands"].values()
+        for row in pair["demands"].values()
+    ]
+    assert sorted(map(str, grouped)) == sorted(map(str, demands.values()))
+
+
 def test_each_pair_is_a_set_of_both_directions_and_every_priority():
     document, _ = generate(
-        site_model("ABC"), power("ABC"), priority_ratios={"0": 0.25, "2": 0.75}
+        site_model("ABC"),
+        power("ABC"),
+        priority_ratios={"0": 0.25, "2": 0.75},
+        pair_sets=True,
     )
     pairs = document["demands"]["default"]["demands"]
     ends = {"pair-1": "AB", "pair-2": "AC", "pair-3": "BC"}
@@ -130,7 +156,10 @@ def test_each_pair_is_a_set_of_both_directions_and_every_priority():
 
 def test_a_rule_on_the_pairs_draws_one_factor_for_each_pair():
     document, _ = generate(
-        site_model("ABC"), power("ABC"), priority_ratios={"0": 0.25, "2": 0.75}
+        site_model("ABC"),
+        power("ABC"),
+        priority_ratios={"0": 0.25, "2": 0.75},
+        pair_sets=True,
     )
     scale = {"mean": 1, "distribution": "lognormal", "sigma": 0.3}
     document["rules"] = [{"demands": "default/*", "set": {"scale": scale}}]
@@ -797,8 +826,8 @@ def test_seeded_weighting_uses_address_order(model, seed):
     first, _ = generate(start, power(names, 30), **params)
     expected = [
         (f"{a}/dc", f"{b}/dc", priority, km, (p0 if priority == 0 else p2))
-        for pair, km, p0, p2 in SEEDED_DRAWS[model, seed]
         for priority in (0, 2)
+        for pair, km, p0, p2 in SEEDED_DRAWS[model, seed]
         for a, b in (pair, pair[::-1])
     ]
     actual = [
@@ -831,6 +860,7 @@ def test_seeded_weighting_uses_address_order(model, seed):
         ({"model": "other"}, ValueError, "unknown traffic model"),
         ({"seed": True}, ValueError, "seed must be an integer"),
         ({"priority_ratios": {"0": 0.5}}, ValueError, "sum to 1"),
+        ({"pair_sets": 1}, ValueError, "pair_sets must be a boolean"),
         (
             {"model": "hose", "samples": 0},
             ValueError,
@@ -1205,8 +1235,7 @@ for model in ("gravity", "hose"):
 guard.block_projection = False
 for model in ("gravity", "hose"):
     document = model_document(generate(model=model, **params))
-    (pair,) = document["demands"]["default"]["demands"].values()
-    rows = pair["demands"].values()
+    rows = document["demands"]["default"]["demands"].values()
     assert len(rows) == 2 and {row["rate"] for row in rows} == {1}
 """
     result = subprocess.run(
