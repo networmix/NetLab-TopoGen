@@ -139,7 +139,7 @@ def _outcomes(document, kind, *, names="**", by=None):
     for i, cause in enumerate(cases.causes):
         if not cause:
             continue
-        live = base | case_capacities(request, cases.circuits[i])
+        live = base | case_capacities(model, request.network, cases.circuits[i])
         live.update(dict.fromkeys(cases.links.targets_at(i), 0))
         left = right = 0
         for row, rate in live.items():
@@ -172,11 +172,12 @@ def test_engine_locates_circuit_loss_below_fixed_resolution():
     document["questions"] = {
         "fit": {"type": "placement", "demands": "d", "failures": ["cut"]}
     }
-    request = ask(build_model(document), "fit")
+    model = build_model(document)
+    request = ask(model, "fit")
     (row,) = request.network.link_rows
-    assert case_capacities(request, request.studies[0].cases.circuits[1]) == {
-        row: (Fraction(9, 2), Fraction(3, 2))
-    }
+    assert case_capacities(
+        model, request.network, request.studies[0].cases.circuits[1]
+    ) == {row: (Fraction(9, 2), Fraction(3, 2))}
 
     frontend = pytest.importorskip("ngraph.frontend")
     with pytest.raises(Refused) as refused:
