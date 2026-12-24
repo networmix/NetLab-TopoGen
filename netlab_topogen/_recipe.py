@@ -244,7 +244,8 @@ def run(
     model when omitted). A step may write only the sections it declares: the written
     documents before and after the step differ nowhere else.
     To continue a recipe, pass its remaining entries, the matching model as
-    ``start`` and its preceding records as ``prefix``. Pass the same
+    ``start`` and its preceding records as ``prefix``. The written model's digest
+    must match the prefix's last ``output_digest``. Pass the same
     ``origins`` tracker (or a copy) to preserve earlier declaration locations.
     ``checkpoint`` observes the model and the current record after each new step.
     Copy the record entries to retain them and copy the tracker before running another branch.
@@ -261,9 +262,14 @@ def run(
     with build_session():
         document: _Document | None = None
         record = [step.copy() for step in prefix]
+        document_digest = None
         if record:
+            document_digest = _written_digest(model)
+            if document_digest != record[-1]["output_digest"]:
+                raise ValueError(
+                    "start model digest does not match the prefix's last output_digest"
+                )
             record[-1].pop("failure_pools", None)
-        document_digest = record[-1]["output_digest"] if record else None
         for index, entry in enumerate(recipe, len(record)):
             if document_digest is None:
                 try:

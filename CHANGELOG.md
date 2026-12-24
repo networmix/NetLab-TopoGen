@@ -23,7 +23,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Changed
 
 - `equipment` and `ports` refuse names that match no device, site-wire role
-  pair, or installed platform in their assignment maps.
+  pair, or installed platform in `platforms`, `optics`, and `ports_per_card`.
+  Use separate assignment maps for projects with different applicable names.
 - `ports` names a link without `via` and says to write one.
 - `geography` no longer checks the time unit for `mitigation_time`, a field that
   NetLab-Model has removed. Write a health policy instead.

@@ -117,7 +117,9 @@ saved with `write_model(model, compact=True)`, the first `input_digest` matches 
 last `output_digest`.
 
 Pass `prefix=` with the records that produced `start=` to keep the original
-step indices and return the combined record. Pass an `Origins(start_model)`
+step indices and return the combined record. The digest of `start=` must match
+the last `output_digest` in the prefix, even when the remaining recipe is empty.
+Pass an `Origins(start_model)`
 tracker to the first run and its `copy()` to each continuation to retain the
 locations of declarations from earlier steps. A `checkpoint(model, record)`
 callback sees the current model and the live record after each new step,

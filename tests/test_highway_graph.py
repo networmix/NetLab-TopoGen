@@ -14,7 +14,6 @@ from shapely.geometry import LineString
 from netlab_topogen._config import HighwayProcessingConfig, ValidationConfig
 from netlab_topogen._highway_graph import (
     _build_intersection_graph,
-    _check_degrees,
     _filter_highway_classes,
     _fix_geometries,
     _iter_snapped_edges,
@@ -69,6 +68,13 @@ class TestGridSnapApproach:
         edges = list(_iter_snapped_edges(lines, snap_m=10.0))
 
         assert len(edges) == 0
+
+    def test_refuses_a_snapped_edge_whose_length_underflows(self):
+        # The endpoints survive snapping, but the length in kilometres is zero.
+        metres = 1e-322
+        line = LineString([(0, 0), (metres, 0)])
+        with pytest.raises(ValueError, match="has invalid length"):
+            _build_intersection_graph([line], snap_precision=metres)
 
     def test_build_intersection_graph(self):
         lines = [
@@ -233,17 +239,6 @@ class TestDataValidation:
             assert geom.geom_type == "LineString"
             assert geom.is_valid
             assert not geom.is_empty
-
-    def test_refuses_excessive_degree(self):
-        G = nx.Graph()
-        center = (0.0, 0.0)
-
-        for i in range(1500):
-            G.add_edge(center, (float(i), float(i)), length=1.0)
-
-        validation_config = ValidationConfig()
-        with pytest.raises(ValueError, match="maximum node degree"):
-            _check_degrees(G, validation_config, "Highway graph")
 
 
 class TestIntegratedGraphConstruction:

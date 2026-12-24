@@ -1,5 +1,6 @@
 """Generate and freeze a physical model from Census data."""
 
+import logging
 import sys
 from copy import deepcopy
 from fractions import Fraction
@@ -164,6 +165,54 @@ def generate(archives, *, settings=None, start=None):
 def generated_physical(archives, **options):
     """Return the written physical section of a census run."""
     return model_document(generate(archives, **options)[0])["physical"]
+
+
+@pytest.fixture
+def junction_archives(road_archives):
+    def write(*, branch):
+        # B attaches to the middle road vertex. That adds one to its degree.
+        roads = [[(0, 0), (1000, 0)], [(1000, 0), (2000, 0)]]
+        if branch:
+            roads.append([(1000, 0), (1000, -1000)])
+        return road_archives({"A": (0, 0), "B": (1000, 100)}, roads)
+
+    return write
+
+
+@pytest.mark.parametrize(
+    ("branch", "stage"), [(True, "highway"), (False, "integrated")]
+)
+def test_census_refuses_excessive_degree_at_each_stage(
+    junction_archives, branch, stage
+):
+    archives = junction_archives(branch=branch)
+    settings = {
+        "clustering": {"metro_clusters": 2},
+        "validation": {"max_degree_threshold": 2},
+    }
+
+    with pytest.raises(
+        ValueError, match=f"{stage} graph: maximum node degree 3 exceeds threshold 2"
+    ):
+        generate(archives, settings=settings)
+
+
+def test_census_warns_when_access_raises_degree_above_warning(
+    junction_archives, caplog
+):
+    archives = junction_archives(branch=False)
+    settings = {
+        "clustering": {"metro_clusters": 2},
+        "validation": {"max_degree_threshold": 3, "high_degree_warning": 2},
+    }
+
+    generate(archives, settings=settings)
+
+    assert (
+        "netlab_topogen._highway_graph",
+        logging.WARNING,
+        "integrated graph: 1 nodes with degree > 2",
+    ) in caplog.record_tuples
 
 
 def test_census_preserves_measured_lengths_and_other_sections(fork_archives):

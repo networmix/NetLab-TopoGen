@@ -780,6 +780,20 @@ def test_start_from_saved_or_passed_model_yields_the_same_final_bytes(tmp_path):
         assert (
             record[0]["input_digest"] == previous["output_digest"] == model_digest(FORK)
         )
+        resumed, record = run(
+            LINKS, steps={"links": STEPS["links"]}, start=start, prefix=[previous]
+        )
+        assert written(resumed) == written(full)
+        assert record == full_record
+
+
+@pytest.mark.parametrize("suffix", [[], LINKS], ids=["empty", "step"])
+def test_resume_refuses_start_with_a_different_written_digest(suffix):
+    _, prefix = run(GEOGRAPHY, steps=STEPS)
+    other, _ = run([{"geography": {"xb": 31}}], steps=STEPS)
+
+    with pytest.raises(ValueError, match="start model digest does not match"):
+        run(suffix, steps=STEPS, start=other, prefix=prefix)
 
 
 def test_wiring_reads_the_same_nested_tags_full_and_resumed(tmp_path):
