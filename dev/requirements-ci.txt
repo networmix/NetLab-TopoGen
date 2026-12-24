@@ -1,1 +1,1 @@
-netlab-model==0.4.1
+netlab-model==0.5.0

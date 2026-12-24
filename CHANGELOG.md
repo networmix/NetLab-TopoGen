@@ -5,34 +5,43 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## [Unreleased]
+## [0.11.0] - YYYY-MM-DD
 
-### Added
-
-- `builtin_steps()` returns the built-in recipe registry. `run` accepts a
-  recorded prefix and a checkpoint callback. `StepRecord` and `Origins`
-  are public.
-- `check_recipe(recipe, steps)` checks the form of a recipe without running it.
-  `check_records(records)` checks the fields of step records and that their
-  digests follow each other.
-- `augment` multiplies the capacity of chosen links between `sizing` and
-  `wiring`. The step's record lists each raised link with its capacity before
-  and after.
-- `traffic` takes `pair_sets`. With `true` it writes a set for each pair of data
-  centres, with a demand for each direction and priority. A rule on
-  `<matrix>/*` then gives one uncertain `scale` to all traffic of a pair.
-- `add` accepts the sections `health` and `campaigns`.
+A recipe can raise the capacity of chosen links and give all traffic between two
+data centres one uncertain growth. Misspelt names in equipment maps, which 0.10.1
+ignored, are now refused. NetLab-TopoGen 0.11.0 needs NetLab-Model 0.5.0.
 
 ### Changed
 
-- `run` refuses a malformed entry or an unknown step before it calls the first
-  step. It used to run the steps before that entry.
-- `equipment` and `ports` refuse names that match no device, site-wire role
-  pair, or installed platform in `platforms`, `optics`, and `ports_per_card`.
-  Use separate assignment maps for projects with different applicable names.
-- `ports` names a link without `via` and says to write one.
-- `geography` no longer checks the time unit for `mitigation_time`, a field that
-  NetLab-Model has removed. Write a health policy instead.
+- **Installation**: **BREAKING** Require `netlab-model>=0.5.0,<0.6`. Recipes whose
+  model has `mitigation_time`, or another form that NetLab-Model removed, are
+  refused. See the
+  [changes of NetLab-Model](https://github.com/networmix/NetLab-Model/blob/v0.5.0/CHANGELOG.md).
+- **Names in equipment maps**: **BREAKING** `equipment` and `ports` refuse a name in
+  `platforms`, `optics` or `ports_per_card` that matches nothing in the project, and
+  give the name. Correct it or remove it. Projects with different names need maps of
+  their own. See [equip a wired network](docs/recipes.md#equip-a-wired-network).
+- **Recipes in Python**: `run` checks the form of every entry before it calls the
+  first step. Before, the steps ahead of a malformed entry or an unknown step had
+  already run. A recipe given as a generator is read to its end first.
+- **`ports`**: the refusal of a link without `via` names the link and says to write
+  one.
+
+### Added
+
+- **More capacity on chosen links**: the step `augment` multiplies the capacity of
+  links between `sizing` and `wiring`. Its record lists each raised link with its
+  capacity before and after. See
+  [raise the capacity of chosen links](docs/recipes.md#raise-the-capacity-of-chosen-links).
+- **Traffic of a pair of data centres**: `traffic` with `pair_sets: true` writes a set
+  of demands for each pair, so a rule on `<matrix>/*` gives one uncertain `scale` to
+  all traffic of the pair. See
+  [generate or replay traffic](docs/recipes.md#generate-or-replay-traffic).
+- **Health and campaigns**: `add` accepts the sections `health` and `campaigns`.
+- **Recipes in Python**: `builtin_steps()` gives the built-in steps, and `run` can
+  continue a recipe from its earlier records with `prefix` and save its progress with
+  `checkpoint`. `check_recipe` and `check_records` check a recipe or its records and
+  run nothing. See [model recipes](docs/recipes.md#model-recipes).
 
 ## [0.10.1] - 2026-12-23
 
