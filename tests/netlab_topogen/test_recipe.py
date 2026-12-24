@@ -4,6 +4,7 @@ import json
 import re
 import subprocess
 import sys
+from collections import UserList
 from hashlib import sha256
 from importlib.util import find_spec
 from pathlib import Path
@@ -895,6 +896,15 @@ def test_records_that_do_not_describe_one_recipe_are_refused(index, change, mess
     ):
         with pytest.raises(ValueError, match=re.escape(message)):
             check()
+
+
+@pytest.mark.parametrize("kind", [tuple, UserList])
+def test_records_may_come_in_any_sequence(kind):
+    start, record = run(GEOGRAPHY, steps=STEPS)
+    prefix = kind(record)
+    check_records(prefix, model_digest=model_digest(FORK))
+    _, resumed = run(LINKS, steps=STEPS, start=start, prefix=prefix)
+    assert resumed == run(GEOGRAPHY + LINKS, steps=STEPS)[1]
 
 
 @pytest.mark.parametrize("records", [[], {}, [None]])

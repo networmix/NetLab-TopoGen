@@ -291,7 +291,7 @@ def check_records(
     With *model_digest*, the last record must end with that model. ``run`` checks
     its ``prefix`` so. The ``ValueError`` names the record.
     """
-    if not isinstance(records, (list, tuple)) or not records:
+    if not isinstance(records, Sequence) or not records:
         raise ValueError("expected a nonempty list of step records")
     previous, where = None, ""
     for index, record in enumerate(records):
