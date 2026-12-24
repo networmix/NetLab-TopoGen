@@ -236,7 +236,7 @@ def test_full_duplex_uses_the_larger_direction_and_the_local_roles_optic(ends):
     document = model_document(run([], steps=_STEPS, start=build_model(document))[0])
     actual = _equip(
         document,
-        platforms={"peer": "Chassis", "pop": "Chassis"},
+        platforms={"peer": "Chassis"},
         optics={"core->peer": "Short", "peer->core": "Wide"},
     )
     wire_id = "ab/w01 (A/core, B/core)"
@@ -305,13 +305,31 @@ def test_unassigned_devices_and_non_site_links_are_unchanged():
     links = document["network"]["links"]
     links["other"] = {"ends": ["/A/core", "/service"], "capacity": 1601}
     assert model_document(_equip(document)) == document
-    assert model_document(_equip(document, platforms={"absent": "Chassis"})) == document
     assert _inventory(_equip(document, platforms=_PLATFORMS, optics=_OPTICS)) == {
         (None, "A/core"): ("Chassis", 1),
         (None, "B/core"): ("Chassis", 1),
         ("ab/w01 (A/core, B/core)", "A/core"): ("Short", 2),
         ("ab/w01 (A/core, B/core)", "B/core"): ("Short", 2),
     }
+
+
+@pytest.mark.parametrize(
+    ("params", "message"),
+    [
+        ({"platforms": {**_PLATFORMS, "cor": "Chassis"}}, r"platforms.*'cor'"),
+        ({"optics": {**_OPTICS, "core->cor": "Short"}}, r"optics.*'core->cor'"),
+        (
+            {"optics": {"core->peer": "Short", "peer->core": "Short", **_OPTICS}},
+            r"optics.*'core->core'",
+        ),
+    ],
+)
+def test_equipment_refuses_unused_assignment_names(params, message):
+    document = _wire(1600)
+    if "core->peer" in params.get("optics", {}):
+        _set_device_roles(document, "peer")
+    with pytest.raises(ValueError, match=message):
+        _equip(document, **params)
 
 
 def test_fabric_inventory_is_not_rewritten():
@@ -329,10 +347,7 @@ def test_fabric_inventory_is_not_rewritten():
 
     fabric = fabric_ends(build_model(document))
     assert len(fabric) == 256
-    actual = _equip(
-        document,
-        optics=dict.fromkeys(("leaf->leaf", "leaf->spine", "spine->leaf"), "Short"),
-    )
+    actual = _equip(document, optics={"leaf->leaf": "Short"})
     external = {
         (f"ab/w{i:02d} (A/leaf[{i}], B/leaf[{i}])", f"{site}/leaf[{i}]"): ("Short", 1)
         for i in range(1, 17)
@@ -487,20 +502,21 @@ def sized_study():
 def test_small_study_bill_for_each_design(
     sized_study, design, totals, installed, apart
 ):
-    platforms = {"core": "CoreRouter", "leaf": "LeafRouter", "spine": "SpineRouter"}
-    optics = dict.fromkeys(
-        (
+    platforms = {"core": "CoreRouter"}
+    pairs = ("core->core", "core->dc", "dc->core")
+    if design != SINGLE:
+        platforms["leaf"] = "LeafRouter"
+        pairs = (
             "core->core",
-            "core->dc",
-            "dc->core",
             "core->leaf",
             "leaf->core",
             "leaf->leaf",
             "leaf->dc",
             "dc->leaf",
-        ),
-        "800G-ZR+",
-    )
+        )
+    if design == CLOS:
+        platforms["spine"] = "SpineRouter"
+    optics = dict.fromkeys(pairs, "800G-ZR+")
     model, _ = run(
         [
             {"wiring": {"pop": design, "at": list(BUILT_METROS)}},

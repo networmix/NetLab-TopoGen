@@ -33,13 +33,19 @@ def _platform_rules(
 ) -> list[_Document]:
     nodes = model.nodes
     targets: dict[str, list[str]] = defaultdict(list)
+    unused = set(platforms)
     for node, leaf in zip(
         nodes.addresses,
         nodes.effective("is_leaf").value.decode(range(len(nodes))),
         strict=True,
     ):
-        if leaf and (component := platforms.get(roles.get(node, ""))):
+        role = roles.get(node, "")
+        if leaf and role in platforms:
+            component = platforms[role]
             targets[component].append(f"/{node}")
+            unused.discard(role)
+    if unused:
+        raise ValueError(f"platforms has no devices for roles: {sorted(unused)}")
     return [
         {"nodes": names, "set": {"hardware": {"component": component, "count": 1}}}
         for component, names in targets.items()
@@ -95,7 +101,12 @@ def _optic_rules(
         )
     )
     rules: list[_Document] = []
+    unused = set(optics)
     for _, name, a, b, rate in _site_wires(model):
+        a_role, b_role = roles.get(a), roles.get(b)
+        if a_role is not None and b_role is not None:
+            unused.discard((a_role, b_role))
+            unused.discard((b_role, a_role))
         if not rate:
             continue
         hardware = {}
@@ -132,6 +143,9 @@ def _optic_rules(
                 "set": {"hardware": hardware},
             }
         )
+    if unused:
+        names = sorted(f"{local}->{remote}" for local, remote in unused)
+        raise ValueError(f"optics has no site wires for role pairs: {names}")
     return rules
 
 
