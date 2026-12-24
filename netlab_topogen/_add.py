@@ -30,6 +30,8 @@ SECTIONS = (
     "rules",
     "units",
     "maintenance",
+    "health",
+    "campaigns",
 )
 
 

@@ -9,9 +9,9 @@ The `geography` step loads a NetLab-Model YAML document containing
 `physical` and optionally `units`. It replaces only `physical` in the
 recipe's model. The effective length units must agree. On either side, leaving out
 `units.length` means kilometres (`km`). If any physical record declares
-`delay`, `delay_per_length`, `time_to_failure`, `time_to_repair` or
-`mitigation_time`, the effective time units must also agree. Leaving out
-`units.time` means seconds (`s`). A unit mismatch identifies both units
+`delay`, `delay_per_length`, `time_to_failure` or `time_to_repair`, the
+effective time units must also agree. Leaving out `units.time` means seconds
+(`s`). A unit mismatch identifies both units
 and the input file. If replacing `physical` leaves a recipe reference
 unresolved, the refusal names the reference and the geography file.
 

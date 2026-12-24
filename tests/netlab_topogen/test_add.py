@@ -48,6 +48,36 @@ rules: [{nodes: B, set: {attrs.mark: 2}}]
     assert trace[1]["failure_pools"]["fabric"] == 1
 
 
+def test_add_writes_health_policies_and_campaigns():
+    start = build_model({"network": {"nodes": {"A": {}, "B": {}}}})
+    health = {
+        "silent": {
+            "nodes": "*",
+            "require": {"min_passing": "100%"},
+            "for": 300,
+            "phases": [{"drain": "hard"}],
+        }
+    }
+    rollout = {
+        "maintenance": {"swap": {"duration": 60, "phases": [{"effect": "down"}]}},
+        "campaigns": {
+            "software": {
+                "select": {"nodes": "*"},
+                "set": {"attrs.version": 2},
+                "via": ["swap"],
+                "start": 0,
+                "stages": [{"first": "100%", "order": ["name"]}],
+            }
+        },
+    }
+    model, _ = run(
+        [{"add": {"health": health}}, {"add": rollout}], start=start, steps={"add": add}
+    )
+    document = model_document(model)
+    assert document["health"] == health
+    assert document["campaigns"] == rollout["campaigns"]
+
+
 def test_source_and_step_places_for_duplicate(tmp_path):
     path = tmp_path / "nodes.yaml"
     path.write_text("network:\n  nodes: {A: {}}")

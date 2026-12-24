@@ -16,7 +16,6 @@ _CARRIER_KINDS = ("segment", "access")
 _TIME_FIELDS = {
     "delay",
     "delay_per_length",
-    "mitigation_time",
     "time_to_failure",
     "time_to_repair",
 }

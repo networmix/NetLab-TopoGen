@@ -449,7 +449,7 @@ def test_geography_refuses_different_effective_length_units(
     [
         ("time_to_failure", {"mean": 250, "distribution": "constant"}),
         ("time_to_repair", {"mean": 2**63 + 3, "distribution": "constant"}),
-        ("mitigation_time", "never"),
+        ("time_to_failure", {"rate": {"events": 1, "length": 1000, "duration": 8760}}),
         ("delay", 2**63 + 1),
         ("delay", 0),
         ("delay_per_length", 0.005),

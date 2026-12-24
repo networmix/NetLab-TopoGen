@@ -15,10 +15,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `traffic` takes `pair_sets`. With `true` it writes a set for each pair of data
   centres, with a demand for each direction and priority. A rule on
   `<matrix>/*` then gives one uncertain `scale` to all traffic of a pair.
+- `add` accepts the sections `health` and `campaigns`.
 
 ### Changed
 
 - `ports` names a link without `via` and says to write one.
+- `geography` no longer checks the time unit for `mitigation_time`, a field that
+  NetLab-Model has removed. Write a health policy instead.
 
 ## [0.10.1] - 2026-12-23
 
