@@ -257,7 +257,18 @@ model's length unit (default 1 km or 1,000 m). The output attribute
 `attrs.euclidean_distance` rounds the effective distance up to a whole model
 length unit.
 
-Set `matrix` to name the demand set. `priority_ratios` maps decimal
+Set `matrix` to name the demand set. It holds one set for each pair of DCs,
+`pair-1`, `pair-2` and so on, with a demand for each direction and priority, such
+as `there-p0` and `back-p0`. A rule on the pairs treats all traffic of a pair
+alike. This one draws one growth factor for each pair:
+
+```yaml
+rules:
+  - demands: default/*
+    set: {scale: {mean: 1, distribution: lognormal, sigma: 0.3}}
+```
+
+`priority_ratios` maps decimal
 string keys such as `"0"` and `"2"` to nonnegative shares that sum to one.
 Use no leading zeros. Without `priority_ratios`, all traffic has priority zero.
 Gravity takes `alpha`, `beta`, `min_distance`,
@@ -307,8 +318,10 @@ model, _ = run(
     start=start,
 )
 demands = model_document(model)["demands"]
-rows = demands["default"]["demands"].values()
-assert len(rows) == 6 and all(row["rate"] == 100 for row in rows)
+pairs = demands["default"]["demands"].values()
+rows = [row for pair in pairs for row in pair["demands"].values()]
+assert len(pairs) == 3 and len(rows) == 6
+assert all(row["rate"] == 100 for row in rows)
 matrix = Path("matrix.yaml")
 matrix.write_text(write_model(model), encoding="utf-8")
 restored, _ = run(

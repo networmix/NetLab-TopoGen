@@ -15,6 +15,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- **A set for each pair of data centres**. `traffic` writes `pair-N` as a set with a
+  demand for each direction and priority, such as `there-p0` and `back-p0`. A rule
+  on `<matrix>/*` then gives one uncertain `scale` to all traffic of a pair. A
+  selector that named a demand `<matrix>/pair-N` now names the whole pair.
 - `ports` names a link without `via` and says to write one.
 
 ## [0.10.1] - 2026-12-23

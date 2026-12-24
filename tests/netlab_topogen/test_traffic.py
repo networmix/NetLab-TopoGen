@@ -14,7 +14,7 @@ from pathlib import Path
 import numpy as np
 import pytest
 import yaml
-from netlab_model import Refused, build_model, model_document, write_model
+from netlab_model import Refused, ask, build_model, model_document, write_model
 from pyproj import Transformer
 
 from netlab_topogen import run, sites, sizing, traffic
@@ -57,7 +57,8 @@ def power(names="ABC", mw=110):
 
 
 def matrix(document, name="default"):
-    return list(document["demands"][name]["demands"].values())
+    pairs = document["demands"][name]["demands"].values()
+    return [row for pair in pairs for row in pair["demands"].values()]
 
 
 def rates(rows):
@@ -107,6 +108,61 @@ def test_uniform_reports_rates_in_the_documents_unit_and_splits_by_priority():
     assert rates(rows) == both("A", "B", 12, 1) | both("A", "B", 3, 5)
     assert [row["priority"] for row in rows] == [1, 1, 5, 5]
     assert document["units"] == start["units"]
+
+
+def test_each_pair_is_a_set_of_both_directions_and_every_priority():
+    document, _ = generate(
+        site_model("ABC"), power("ABC"), priority_ratios={"0": 0.25, "2": 0.75}
+    )
+    pairs = document["demands"]["default"]["demands"]
+    ends = {"pair-1": "AB", "pair-2": "AC", "pair-3": "BC"}
+    assert pairs.keys() == ends.keys()
+    for name, (a, b) in ends.items():
+        assert {
+            key: (row["source"], row["destination"], row["priority"])
+            for key, row in pairs[name]["demands"].items()
+        } == {
+            f"{way}-p{priority}": (f"{x}/dc", f"{y}/dc", priority)
+            for way, x, y in (("there", a, b), ("back", b, a))
+            for priority in (0, 2)
+        }
+
+
+def test_a_rule_on_the_pairs_draws_one_factor_for_each_pair():
+    document, _ = generate(
+        site_model("ABC"), power("ABC"), priority_ratios={"0": 0.25, "2": 0.75}
+    )
+    scale = {"mean": 1, "distribution": "lognormal", "sigma": 0.3}
+    document["rules"] = [{"demands": "default/*", "set": {"scale": scale}}]
+    document["domains"] = {
+        "all": {"nodes": "**", "forwarding": {"routing": "shortest_paths"}}
+    }
+    document["questions"] = {
+        "placed": {
+            "type": "placement",
+            "demands": "default",
+            "iterations": 3,
+            "seed": 1,
+        }
+    }
+    request = ask(build_model(document), "placed")
+    assert [drawn.address for drawn in request.demands.drawn_scales] == [
+        "default/pair-1",
+        "default/pair-2",
+        "default/pair-3",
+    ]
+    names = request.model.demands.address(request.demands.rows)
+    for case in (1, 2, 3):
+        factors = {}
+        for name, amount, mean in zip(
+            names,
+            request.case_amounts(0, case),
+            request.case_amounts(0, 0),
+            strict=True,
+        ):
+            factors.setdefault(name.rpartition("/")[0], set()).add(amount / mean)
+        assert len(factors) == 3 and all(len(found) == 1 for found in factors.values())
+        assert len(set.union(*factors.values())) == 3
 
 
 @pytest.mark.parametrize("model", ["uniform", "gravity", "hose"])
@@ -741,8 +797,8 @@ def test_seeded_weighting_uses_address_order(model, seed):
     first, _ = generate(start, power(names, 30), **params)
     expected = [
         (f"{a}/dc", f"{b}/dc", priority, km, (p0 if priority == 0 else p2))
-        for priority in (0, 2)
         for pair, km, p0, p2 in SEEDED_DRAWS[model, seed]
+        for priority in (0, 2)
         for a, b in (pair, pair[::-1])
     ]
     actual = [
@@ -1149,7 +1205,8 @@ for model in ("gravity", "hose"):
 guard.block_projection = False
 for model in ("gravity", "hose"):
     document = model_document(generate(model=model, **params))
-    rows = document["demands"]["default"]["demands"].values()
+    (pair,) = document["demands"]["default"]["demands"].values()
+    rows = pair["demands"].values()
     assert len(rows) == 2 and {row["rate"] for row in rows} == {1}
 """
     result = subprocess.run(

@@ -480,8 +480,13 @@ def _matrix(
     distances: _Distances | None = None,
     units_per_kilometre: int = 1,
 ) -> _Matrix:
-    matrix = {}
-    for index, (priority, i, j, rate) in enumerate(rates, 1):
+    """Write a set for each pair of DCs, with both directions and every priority.
+
+    A rule on the sets then reaches a pair as a whole: an uncertain scale draws
+    one factor for all of its traffic.
+    """
+    pairs: dict[tuple[int, int], dict[str, dict[str, object]]] = {}
+    for priority, i, j, rate in rates:
         value = rate.numerator if rate.denominator == 1 else float(rate)
         entry: dict[str, object] = {
             "source": dcs[i].address,
@@ -493,8 +498,12 @@ def _matrix(
             entry["attrs"] = {
                 "euclidean_distance": math.ceil(distances[i][j] * units_per_kilometre)
             }
-        matrix[f"pair-{index}"] = entry
-    return matrix
+        way = "there" if i < j else "back"
+        pairs.setdefault((min(i, j), max(i, j)), {})[f"{way}-p{priority}"] = entry
+    return {
+        f"pair-{index}": {"demands": demands}
+        for index, demands in enumerate(pairs.values(), 1)
+    }
 
 
 def _generate(
