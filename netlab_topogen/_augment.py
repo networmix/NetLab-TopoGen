@@ -61,7 +61,6 @@ def _augment(model: Model, /, *, links: list[dict[str, object]]) -> Model:
     network = cast(dict[str, object], document.get("network", {}))
     records = cast(dict[str, dict[str, object]], network.get("links", {}))
     table = model.links
-    column = table.effective("capacity").value
     updated: dict[str, dict[str, object]] = {}
     for index, entry in enumerate(links):
         label = f"links[{index}]"
@@ -82,7 +81,7 @@ def _augment(model: Model, /, *, links: list[dict[str, object]]) -> Model:
                 raise ValueError(
                     f"{link}: write its capacity on the link, not in a rule"
                 )
-            capacity = cast(Number | Mapping[str, Number], column.value_at(row))
+            capacity = cast(Number | Mapping[str, Number], table.value("capacity", row))
             rates = capacity if isinstance(capacity, Mapping) else {"": capacity}
             if not any(rates.values()):
                 raise ValueError(f"{link} has zero capacity, which no factor raises")

@@ -114,7 +114,6 @@ def _generate_site_links(
         }
         add(kind, a, b, via, length)
 
-    radii = table.column("attrs.radius")
     for metro, metro_pops in pops.items():
         metro_dcs = dcs.get(metro, [])
         count = len(metro_pops)
@@ -122,7 +121,7 @@ def _generate_site_links(
             continue
         radius = 0.0
         if count > 1:
-            (value,) = radii.decode(table.rows([metro]))
+            value = table.value("attrs.radius", table.row(metro))
             if (
                 not isinstance(value, (int, float))
                 or isinstance(value, bool)
@@ -147,14 +146,13 @@ def _generate_site_links(
     if table:
         courses = table.relation("segments")
         ends = table.effective("ends").value
-        lengths = table.effective("length").value
         for row, corridor in enumerate(table.addresses):
             if courses.state[row] != State.STATED:
                 continue
             a, b = cast(tuple[str, str], ends.value_at(row))
             if a not in pops or b not in pops:
                 continue
-            length = lengths.decode([row])[0]
+            length = table.value("length", row)
             if not isinstance(length, (int, float, Fraction)):
                 raise ValueError(f"{corridor!r} needs a measured length")
             for left, right in zip(pops[a], pops[b], strict=False):
