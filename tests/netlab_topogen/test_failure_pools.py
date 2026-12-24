@@ -112,8 +112,9 @@ def test_stub_records_failure_pools(single, device, card, fabric, plain):
     start = _stub_with_holder(single)
     start["failures"] = {"cut": {"nodes": "P/**", "any": 1}}
     original = deepcopy(start)
+    port_settings = {"ports_per_card": {"CoreRouter": 4}} if single else {}
     model, (entry,) = run(
-        [{"ports": {"ports_per_card": {"CoreRouter": 4}}}],
+        [{"ports": port_settings}],
         steps={"ports": ports},
         start=build_model(start),
     )
@@ -176,13 +177,16 @@ def test_toy_records_failure_pools(design, port, device, card, fabric):
     plan = {"pop": design}
     if design == "toy_clos":
         plan["at"] = ["A", "B"]
+    has_core = design in (SINGLE, "toy_clos")
+    platforms = {"core": "CoreRouter"} if has_core else {}
+    cards = {"CoreRouter": 32} if has_core else {}
     model, record = run(
         [
             {"sites": {"pops": 2, "dc_at": ["A", "B"]}},
             {"site_links": {"intra_metro": 1600, "dc_to_pop": 1600, KIND: 800}},
             {"wiring": plan},
-            {"equipment": {"platforms": {"core": "CoreRouter"}}},
-            {"ports": {"ports_per_card": {"CoreRouter": 32}}},
+            {"equipment": {"platforms": platforms}},
+            {"ports": {"ports_per_card": cards}},
         ],
         steps=dict(
             sites=sites,

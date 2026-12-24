@@ -65,13 +65,16 @@ def test_docs_census_command(tmp_path, national_archives):
     (tmp_path / "census-settings.yml").write_text(settings, encoding="utf-8")
     command = section.split("```bash\n", 1)[1].split("```", 1)[0]
     executable, *args = shlex.split(command.replace("\\\n", ""))
+    source_paths = [str(Path(netlab_topogen.__file__).resolve().parents[1])]
+    if inherited := os.environ.get("PYTHONPATH"):
+        source_paths.append(inherited)
     result = subprocess.run(
         [Path(sys.executable).with_name(executable), *args],
         cwd=tmp_path,
         # Use the same package as this test, even when running from a source copy.
         env={
             **os.environ,
-            "PYTHONPATH": str(Path(netlab_topogen.__file__).resolve().parents[1]),
+            "PYTHONPATH": os.pathsep.join(source_paths),
         },
         capture_output=True,
         text=True,
