@@ -53,8 +53,7 @@ def _settings_validator() -> Validator:
 
 def _length(edge: Mapping[str, Any]) -> Fraction:
     """The exact length of a road edge in kilometres."""
-    parts = edge["length_parts"] if "length_parts" in edge else [edge["length"]]
-    return sum((decimal(float(part)) for part in parts), Fraction())
+    return sum((decimal(float(part)) for part in edge["length_parts"]), Fraction())
 
 
 def _physical(
@@ -69,9 +68,7 @@ def _physical(
 
     from ._road_places import places_to_keep
 
-    used_edges = {
-        (min(u, v), max(u, v)) for path in paths.values() for u, v in path.edges
-    }
+    used_edges = {(min(u, v), max(u, v)) for path in paths.values() for u, v in path}
     ends = {point for edge in used_edges for point in edge}
     centres = {metro.coordinates for metro in metros}
     junctions = sorted(ends - centres)
@@ -157,7 +154,7 @@ def _physical(
     for (a, b, i), path in sorted(paths.items()):
         physical[f"corridor-{a}-{b}-{i}"] = {
             "ends": [metro_names[a], metro_names[b]],
-            "segments": [carriers[u, v] for u, v in path.edges],
+            "segments": [carriers[u, v] for u, v in path],
         }
     return physical
 
@@ -184,7 +181,7 @@ def _generate_geography(
             ProjectionConfig,
             ValidationConfig,
         )
-        from ._integrated_graph import _build_corridor_routes, validate_integrated_graph
+        from ._integrated_graph import _build_corridor_routes
 
         options = {} if settings is None else settings
         try:
@@ -235,7 +232,6 @@ def _generate_geography(
                 validation=validation,
             )
 
-        validate_integrated_graph(graph, validation)
         routes: dict[PathId, CorridorPath] = graph.graph["corridor_paths"]
         physical = _physical(
             graph,

@@ -27,7 +27,7 @@ SQUARE_RING = [(0, 0), (1, 0), (2, 0), (2, 1), (2, 2), (1, 2), (0, 2), (0, 1), (
 
 
 def test_ambiguous_nearest_road_vertices_are_refused_in_either_order():
-    metro = MetroCluster("0001", "central", "Central", 1, (0.0, 0.0), 1)
+    metro = MetroCluster("0001", "central", "Central", (0.0, 0.0), 1)
     a, b = (-5.0, 0.0), (5.0, 0.0)
     for ends in ((a, b), (b, a)):
         graph = nx.Graph()
@@ -57,7 +57,7 @@ class TestDegree2Contraction:
         add_road(G, (50.0, 0.0), (100.0, 0.0), 50.0)
         add_road(G, (100.0, 0.0), (150.0, 0.0), 50.0)
 
-        contracted = _contract_degree2_chains(G)
+        contracted = _contract_degree2_chains(G, set())
 
         assert len(contracted.nodes) == 2
         assert len(contracted.edges) == 1
@@ -67,12 +67,7 @@ class TestDegree2Contraction:
         assert edge_data["length"] == 150.0  # Sum of original lengths
         assert edge_data["road_weight"] == 150_000_000
 
-        assert "geometry" in edge_data
-        geometry = edge_data["geometry"]
-        assert (
-            len(geometry) == 4
-        )  # All points in the path: start, middle1, middle2, end
-        assert geometry == [(0.0, 0.0), (50.0, 0.0), (100.0, 0.0), (150.0, 0.0)]
+        assert edge_data["length_parts"] == (50.0, 50.0, 50.0)
 
     def test_contract_isolated_cycle(self):
         G = nx.Graph()
@@ -81,7 +76,7 @@ class TestDegree2Contraction:
         add_road(G, (100.0, 100.0), (0.0, 100.0), 100.0)
         add_road(G, (0.0, 100.0), (0.0, 0.0), 100.0)
 
-        contracted = _contract_degree2_chains(G)
+        contracted = _contract_degree2_chains(G, set())
 
         assert nx.is_isomorphic(contracted, G)
         assert sum(d["length"] for _, _, d in contracted.edges(data=True)) == 400.0
@@ -102,7 +97,7 @@ class TestDegree2Contraction:
         add_road(G, (50.0, 0.0), (100.0, 0.0), 50.0)
         add_road(G, (100.0, 0.0), (150.0, 0.0), 50.0)
 
-        contracted = _contract_degree2_chains(G)
+        contracted = _contract_degree2_chains(G, set())
 
         junction = (0.0, 0.0)
         assert junction in contracted.nodes
@@ -112,23 +107,12 @@ class TestDegree2Contraction:
         assert 150.0 in edge_lengths  # Contracted chain
         assert edge_lengths.count(50.0) == 2  # Two stubs
 
-    def test_geometry_path_correctness(self):
-        G = nx.Graph()
-        add_road(G, (0.0, 0.0), (50.0, 0.0), 50.0)
-        add_road(G, (50.0, 0.0), (100.0, 0.0), 50.0)
-
-        contracted = _contract_degree2_chains(G)
-
-        edge_data = list(contracted.edges(data=True))[0][2]
-        geometry = edge_data["geometry"]
-
-        assert len(geometry) == len(set(geometry))
-        assert geometry == [(0.0, 0.0), (50.0, 0.0), (100.0, 0.0)]
-
     def test_contraction_adds_millimeters_exactly(self):
         # 100 m and 200 m are 300,000 mm, although the two lengths in
         # kilometers add up to 0.30000000000000004.
-        contracted = _contract_degree2_chains(roads([(0, 0), (100, 0), (300, 0)]))
+        contracted = _contract_degree2_chains(
+            roads([(0, 0), (100, 0), (300, 0)]), set()
+        )
         ((_, _, edge),) = contracted.edges(data=True)
         assert edge["road_weight"] == 300_000
         assert edge["length"] > 0.3
@@ -196,85 +180,59 @@ class TestLargestRoadPiece:
         assert len(G) == 3 and G.number_of_edges() == 2
 
 
-class TestMetroMergeAttributes:
-    """A road vertex at a metro location also carries the metro attributes."""
+def test_metros_on_road_vertices_need_no_access_edges(monkeypatch):
+    # Build a tiny highway graph with nodes at both metro representative points
+    from netlab_topogen import _integrated_graph as ig
+    from netlab_topogen._integrated_graph import _build_corridor_routes
 
-    def test_metro_highway_collision_sets_full_metro_attrs(self, monkeypatch):
-        # Build a tiny highway graph with nodes at both metro representative points
-        from netlab_topogen import _integrated_graph as ig
-        from netlab_topogen._integrated_graph import _build_corridor_routes
-
-        def fake_build_highway_graph(*_args, **_kwargs):
-            G = nx.Graph()
-            metro_a = (1000.0, 2000.0)
-            metro_b = (3000.0, 4000.0)
-            G.add_node(metro_a, node_type="highway")
-            G.add_node(metro_b, node_type="highway")
-            # Connect metros so corridor discovery works
-            G.add_edge(
-                metro_a,
-                metro_b,
-                length=10.0,
-                road_weight=10_000_000,
-                geometry=[metro_a, metro_b],
-            )
-            return G
-
-        def fake_load_metro_clusters(*_args, **_kwargs):
-            from netlab_topogen._metro_clusters import MetroCluster
-
-            return [
-                MetroCluster(
-                    metro_id="001",
-                    name="metro-a",
-                    name_orig="Metro A",
-                    land_area=123.0,
-                    coordinates=(1000.0, 2000.0),
-                    radius=25.0,
-                ),
-                MetroCluster(
-                    metro_id="002",
-                    name="metro-b",
-                    name_orig="Metro B",
-                    land_area=456.0,
-                    coordinates=(3000.0, 4000.0),
-                    radius=30.0,
-                ),
-            ]
-
-        monkeypatch.setattr(ig, "build_highway_graph", fake_build_highway_graph)
-        monkeypatch.setattr(ig, "load_metro_clusters", fake_load_metro_clusters)
-        full_graph, _ = _build_corridor_routes(
-            data_sources=DataSources(
-                *map(Path, ("uac.zip", "roads.zip", "boundary.zip"))
-            ),
-            projection=ProjectionConfig(),
-            clustering=ClusteringConfig(),
-            highway_processing=HighwayProcessingConfig(),
-            corridors=CorridorsConfig(k_nearest=1),
-            validation=ValidationConfig(),
+    def fake_build_highway_graph(*_args, **_kwargs):
+        G = nx.Graph()
+        metro_a = (1000.0, 2000.0)
+        metro_b = (3000.0, 4000.0)
+        # Connect metros so corridor discovery works
+        G.add_edge(
+            metro_a,
+            metro_b,
+            length=10.0,
+            road_weight=10_000_000,
         )
+        return G
 
-        key_a = (1000.0, 2000.0)
-        key_b = (3000.0, 4000.0)
-        assert key_a in full_graph.nodes
-        assert key_b in full_graph.nodes
+    def fake_load_metro_clusters(*_args, **_kwargs):
+        from netlab_topogen._metro_clusters import MetroCluster
 
-        node_a = full_graph.nodes[key_a]
-        node_b = full_graph.nodes[key_b]
+        return [
+            MetroCluster(
+                metro_id="001",
+                name="metro-a",
+                name_orig="Metro A",
+                coordinates=(1000.0, 2000.0),
+                radius=25.0,
+            ),
+            MetroCluster(
+                metro_id="002",
+                name="metro-b",
+                name_orig="Metro B",
+                coordinates=(3000.0, 4000.0),
+                radius=30.0,
+            ),
+        ]
 
-        assert node_a.get("node_type") in {"metro", "metro+highway"}
-        assert node_a["name"] == "metro-a"
-        assert node_a["name_orig"] == "Metro A"
-        assert node_a["metro_id"] == "001"
-        assert node_a["x"] == 1000.0
-        assert node_a["y"] == 2000.0
-        assert node_a["land_area"] == 123.0
+    monkeypatch.setattr(ig, "build_highway_graph", fake_build_highway_graph)
+    monkeypatch.setattr(ig, "load_metro_clusters", fake_load_metro_clusters)
+    full_graph, _ = _build_corridor_routes(
+        data_sources=DataSources(*map(Path, ("uac.zip", "roads.zip", "boundary.zip"))),
+        projection=ProjectionConfig(),
+        clustering=ClusteringConfig(),
+        highway_processing=HighwayProcessingConfig(),
+        corridors=CorridorsConfig(k_nearest=1),
+        validation=ValidationConfig(),
+    )
 
-        assert node_b.get("node_type") in {"metro", "metro+highway"}
-        assert node_b["name"] == "metro-b"
-        assert node_b["name_orig"] == "Metro B"
-        assert node_b["metro_id"] == "002"
-        assert node_b["x"] == 3000.0
-        assert node_b["y"] == 4000.0
-        assert node_b["land_area"] == 456.0
+    key_a = (1000.0, 2000.0)
+    key_b = (3000.0, 4000.0)
+    assert key_a in full_graph.nodes
+    assert key_b in full_graph.nodes
+
+    assert list(full_graph.edges) == [(key_a, key_b)]
+    assert full_graph.graph["corridor_paths"] == {("001", "002", 0): [(key_a, key_b)]}

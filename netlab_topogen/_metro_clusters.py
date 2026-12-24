@@ -31,7 +31,6 @@ class MetroCluster:
     metro_id: str
     name: str
     name_orig: str
-    land_area: float
     coordinates: tuple[float, float]
     radius: float
 
@@ -40,7 +39,7 @@ def load_metro_clusters(
     uac_path: Path,
     target_crs: str,
     clustering_config: ClusteringConfig,
-    conus_boundary_path: Path | None = None,
+    conus_boundary_path: Path,
 ) -> list[MetroCluster]:
     """Select metropolitan clusters from Census urban-area polygons.
 
@@ -54,20 +53,19 @@ def load_metro_clusters(
         List of MetroCluster objects with standardized point-radius representation.
 
     Raises:
-        FileNotFoundError: If UAC file not found.
+        OSError: If a Census archive cannot be read.
         ValueError: If insufficient urban areas found.
     """
     import geopandas as gpd
     import pandas as pd
+
+    from ._geo_utils import create_conus_mask
 
     k = clustering_config.metro_clusters
     logger.info(f"Loading metro clusters from: {uac_path}")
     logger.info(
         f"Target: {k} metro clusters (max radius: {clustering_config.max_uac_radius}km)"
     )
-
-    if not uac_path.exists():
-        raise FileNotFoundError(f"UAC file not found: {uac_path}")
 
     try:
         gdf_raw = gpd.read_file(f"zip://{uac_path}")
@@ -82,21 +80,15 @@ def load_metro_clusters(
         raise ValueError("UAC data has no CRS information")
 
     # Exclude non-contiguous states and territories before projection.
-    if conus_boundary_path is not None:
-        from netlab_topogen._geo_utils import create_conus_mask
+    logger.info("Filtering urban areas to continental US (before reprojection)")
+    conus_mask = create_conus_mask(conus_boundary_path, str(gdf_raw.crs))
+    mask_geometry = cast("Geometry", conus_mask.geometry.iloc[0])
+    gdf_filtered = gdf_raw[gdf_raw.geometry.intersects(mask_geometry)]
+    excluded_count = len(gdf_raw) - len(gdf_filtered)
+    if excluded_count > 0:
+        logger.info(f"Excluded {excluded_count:,} areas outside continental US")
 
-        logger.info("Filtering urban areas to continental US (before reprojection)")
-        conus_mask = create_conus_mask(conus_boundary_path, str(gdf_raw.crs))
-        mask_geometry = cast("Geometry", conus_mask.geometry.iloc[0])
-        gdf_filtered = gdf_raw[gdf_raw.geometry.intersects(mask_geometry)]
-        excluded_count = len(gdf_raw) - len(gdf_filtered)
-
-        if excluded_count > 0:
-            logger.info(f"Excluded {excluded_count:,} areas outside continental US")
-
-        gdf_raw = gdf_filtered
-
-    gdf = gdf_raw.to_crs(target_crs)
+    gdf = gdf_filtered.to_crs(target_crs)
     logger.info(f"Reprojected UAC data from {gdf_raw.crs} to {target_crs}")
 
     if len(gdf) > 0:
@@ -106,9 +98,8 @@ def load_metro_clusters(
         )
 
     if len(gdf) < k:
-        conus_note = " after CONUS filtering" if conus_boundary_path else ""
         raise ValueError(
-            f"Only {len(gdf)} urban areas available{conus_note}, but {k} requested"
+            f"Only {len(gdf)} urban areas available after CONUS filtering, but {k} requested"
         )
 
     required_cols = {"UACE20", "NAME20", "ALAND20"}
@@ -160,31 +151,19 @@ def load_metro_clusters(
     metro_clusters = []
     precision = clustering_config.coordinate_precision
     for i, (x, y) in enumerate(coordinates):
-        try:
-            uace_code = top_areas["UACE20"].iloc[i]
-
-            if pd.isna(uace_code) or not str(uace_code).strip():
-                raise ValueError(f"Invalid UACE20 code at index {i}: {uace_code}")
-
-            original_name = top_areas["NAME20"].iloc[i]
-            cluster = MetroCluster(
+        uace_code = top_areas["UACE20"].iloc[i]
+        if pd.isna(uace_code) or not str(uace_code).strip():
+            raise ValueError(f"Invalid UACE20 code at index {i}: {uace_code}")
+        original_name = top_areas["NAME20"].iloc[i]
+        metro_clusters.append(
+            MetroCluster(
                 metro_id=str(uace_code).strip(),
                 name=metro_slug(original_name),
                 name_orig=original_name,
-                land_area=round(
-                    float(land_areas_km2.iloc[i]), clustering_config.area_precision
-                ),
                 coordinates=(round(float(x), precision), round(float(y), precision)),
                 radius=round(float(radii_km[i]), clustering_config.area_precision),
             )
-            metro_clusters.append(cluster)
-
-        except (KeyError, IndexError, ValueError) as e:
-            raise ValueError(
-                f"Failed to create metro cluster at index {i}: {e}. "
-                f"This may indicate a data indexing issue. "
-                f"Expected {len(coordinates)} items but failed accessing index {i}."
-            ) from e
+        )
 
     logger.info(f"Created {len(metro_clusters)} metro cluster objects")
 

@@ -8,6 +8,7 @@ piece and contracts chains.
 from __future__ import annotations
 
 import logging
+from math import inf
 from pathlib import Path
 from typing import TYPE_CHECKING
 
@@ -34,7 +35,7 @@ def _load_and_validate_tiger_data(tiger_zip: Path, target_crs: str) -> gpd.GeoDa
 
     try:
         gdf = gpd.read_file(f"zip://{tiger_zip}", columns=["MTFCC", "geometry"])
-    except Exception as e:
+    except (OSError, RuntimeError, ValueError) as e:
         raise OSError(
             "Cannot read TIGER ZIP file (tiger_roads): not a readable ZIP archive of a vector layer"
         ) from e
@@ -56,7 +57,7 @@ def _load_and_validate_tiger_data(tiger_zip: Path, target_crs: str) -> gpd.GeoDa
 
     try:
         gdf = gdf.to_crs(target_crs)
-    except Exception as e:
+    except (OSError, RuntimeError, ValueError) as e:
         raise ValueError(f"Cannot reproject to {target_crs}: {e}") from e
 
     logger.info(f"Loaded {len(gdf):,} road segments in {target_crs}")
@@ -149,7 +150,10 @@ def _iter_snapped_edges(lines: list, snap_m: float):
 
             if p != q:
                 length_m = np.hypot(p[0] - q[0], p[1] - q[1])
-                yield p, q, length_m / 1000, round(length_m * 1000)
+                length = length_m / 1000
+                if not 0 < length < inf:
+                    raise ValueError(f"Edge {p}-{q} has invalid length: {length}")
+                yield p, q, length, round(length_m * 1000)
 
 
 def _build_intersection_graph(lines: list, snap_precision: float) -> nx.Graph:
@@ -176,45 +180,18 @@ def _build_intersection_graph(lines: list, snap_precision: float) -> nx.Graph:
     return G
 
 
-def _validate_final_graph(G: nx.Graph, validation_config: ValidationConfig) -> None:
-    """Reject empty graphs, invalid edge lengths, and degrees above the threshold."""
-    logger.info("Validating uncontracted highway graph")
-
-    if len(G.nodes) == 0:
-        raise ValueError("Highway graph has no nodes")
-
-    if len(G.edges) == 0:
-        raise ValueError("Highway graph has no edges")
-
-    for u, v, data in G.edges(data=True):
-        if "length" not in data:
-            raise ValueError(f"Edge {u}-{v} missing length attribute")
-
-        length = data["length"]
-        if (
-            not isinstance(length, (int, float))
-            or length <= 0
-            or not np.isfinite(length)
-        ):
-            raise ValueError(f"Edge {u}-{v} has invalid length: {length}")
-
-    # Check for excessive node degrees (indicates snapping bugs)
-    degrees = [G.degree[node] for node in G]
-    max_degree = max(degrees) if degrees else 0
-    if max_degree > validation_config.max_degree_threshold:
+def _check_degrees(graph: nx.Graph, config: ValidationConfig, stage: str) -> None:
+    """Report unusually large degrees in the graph at this stage."""
+    degrees = [degree for _, degree in graph.degree]
+    largest = max(degrees)
+    if largest > config.max_degree_threshold:
         raise ValueError(
-            f"Node with degree {max_degree} found - indicates accidental mass snapping bug"
+            f"{stage}: maximum node degree {largest} exceeds threshold {config.max_degree_threshold}"
         )
-
-    high_degree_nodes = [
-        node for node in G if G.degree[node] > validation_config.high_degree_warning
-    ]
-    if high_degree_nodes:
+    if high := sum(degree > config.high_degree_warning for degree in degrees):
         logger.warning(
-            f"Found {len(high_degree_nodes)} nodes with degree > {validation_config.high_degree_warning}"
+            "%s: %d nodes with degree > %d", stage, high, config.high_degree_warning
         )
-
-    logger.info(f"Graph validation passed - max degree: {max_degree}")
 
 
 def build_highway_graph(
@@ -244,7 +221,7 @@ def build_highway_graph(
         gdf.geometry.tolist(), float(highway_config.snap_precision * 1000)
     )
 
-    _validate_final_graph(G, validation_config)
+    _check_degrees(G, validation_config, "highway graph")
 
     logger.info(f"Final highway graph: {len(G.nodes):,} nodes, {len(G.edges):,} edges")
 

@@ -14,10 +14,10 @@ from shapely.geometry import LineString
 from netlab_topogen._config import HighwayProcessingConfig, ValidationConfig
 from netlab_topogen._highway_graph import (
     _build_intersection_graph,
+    _check_degrees,
     _filter_highway_classes,
     _fix_geometries,
     _iter_snapped_edges,
-    _validate_final_graph,
     build_highway_graph,
 )
 
@@ -234,31 +234,7 @@ class TestDataValidation:
             assert geom.is_valid
             assert not geom.is_empty
 
-    def test_validate_final_graph(self):
-        G = nx.Graph()
-        G.add_edge((0.0, 0.0), (100.0, 0.0), length=100.0)
-        G.add_edge((100.0, 0.0), (200.0, 0.0), length=50.0)
-
-        validation_config = ValidationConfig()
-        _validate_final_graph(G, validation_config)
-
-    def test_validate_final_graph_disconnected(self):
-        G = nx.Graph()
-        G.add_edge((0.0, 0.0), (100.0, 0.0), length=100.0)
-        G.add_edge((1000.0, 0.0), (1100.0, 0.0), length=100.0)  # Isolated
-
-        validation_config = ValidationConfig()
-        _validate_final_graph(G, validation_config)
-
-    def test_validate_final_graph_invalid_length(self):
-        G = nx.Graph()
-        G.add_edge((0.0, 0.0), (100.0, 0.0), length=-50.0)  # Negative length
-
-        validation_config = ValidationConfig()
-        with pytest.raises(ValueError, match="has invalid length"):
-            _validate_final_graph(G, validation_config)
-
-    def test_validate_final_graph_high_degree(self):
+    def test_refuses_excessive_degree(self):
         G = nx.Graph()
         center = (0.0, 0.0)
 
@@ -266,8 +242,8 @@ class TestDataValidation:
             G.add_edge(center, (float(i), float(i)), length=1.0)
 
         validation_config = ValidationConfig()
-        with pytest.raises(ValueError, match="accidental mass snapping bug"):
-            _validate_final_graph(G, validation_config)
+        with pytest.raises(ValueError, match="maximum node degree"):
+            _check_degrees(G, validation_config, "Highway graph")
 
 
 class TestIntegratedGraphConstruction:

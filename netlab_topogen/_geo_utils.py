@@ -16,15 +16,9 @@ def create_conus_mask(conus_boundary_path: Path, target_crs: str) -> gpd.GeoData
     """Dissolve Census state boundaries into a contiguous-US mask in ``target_crs``.
 
     Exclude Alaska, Hawaii, and territories. Return a single-row GeoDataFrame.
-    Raise FileNotFoundError for a missing ZIP or ValueError if no states remain.
+    Raise OSError if the ZIP cannot be read or ValueError if no states remain.
     """
     import geopandas as gpd
-
-    if not conus_boundary_path.exists():
-        raise FileNotFoundError(
-            f"CONUS boundary file not found: {conus_boundary_path}. "
-            "Download from: https://www2.census.gov/geo/tiger/GENZ2024/shp/cb_2024_us_state_500k.zip"
-        )
 
     try:
         states = gpd.read_file(f"zip://{conus_boundary_path}")

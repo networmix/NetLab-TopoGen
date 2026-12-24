@@ -1,4 +1,4 @@
-"""Geographic paths retain identity, length and geometry."""
+"""Geographic paths retain identity and measured length."""
 
 import networkx as nx
 import pytest
@@ -13,7 +13,7 @@ from netlab_topogen._metro_clusters import MetroCluster
 
 
 def metro(identifier, x):
-    return MetroCluster(identifier, identifier, identifier, 1.0, (x, 0.0), 0.0)
+    return MetroCluster(identifier, identifier, identifier, (x, 0.0), 0.0)
 
 
 def add_edge(graph, a, b, length):
@@ -21,8 +21,8 @@ def add_edge(graph, a, b, length):
         a,
         b,
         length=length,
+        length_parts=(length,),
         road_weight=round(length * 1_000_000),
-        geometry=[a, b],
         segment_id=str(graph.number_of_edges() + 1),
     )
 
@@ -62,8 +62,10 @@ def test_contraction_preserves_parallel_routes():
         sum(actual[u][v]["length"] for u, v in zip(p, p[1:], strict=False))
         for p in paths
     ] == [2, 3, 4]
-    for u, v, data in actual.edges(data=True):
-        assert {tuple(data["geometry"][0]), tuple(data["geometry"][-1])} == {u, v}
+    assert all(
+        sum(edge["length_parts"]) == edge["length"]
+        for _, _, edge in actual.edges(data=True)
+    )
 
 
 def test_parallel_corridors_survive_model_and_site_expansion():

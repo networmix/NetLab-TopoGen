@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import logging
-from dataclasses import dataclass
 from math import inf
 from typing import TYPE_CHECKING
 
@@ -21,23 +20,7 @@ logger = logging.getLogger(__name__)
 
 
 PathId = tuple[str, str, int]
-
-
-@dataclass(frozen=True, slots=True)
-class CorridorPath:
-    """Concrete corridor path details connecting two metros.
-
-    Attributes:
-        edges: Ordered endpoint pairs along the path.
-        segment_ids: Ordered contracted highway segment IDs (excludes anchor edges).
-        length: Total length of path in kilometers.
-        geometry: Ordered polyline coordinates (concatenated edge geometries).
-    """
-
-    edges: list[tuple[tuple[float, float], tuple[float, float]]]
-    segment_ids: list[str]
-    length: float
-    geometry: list[tuple[float, float]]
+CorridorPath = list[tuple[tuple[float, float], tuple[float, float]]]
 
 
 def _road_distances(
@@ -165,11 +148,7 @@ def add_corridors(
     anchors: dict[str, tuple[float, float]],
     corridors_config: CorridorsConfig,
 ) -> None:
-    """Register shortest simple paths for the chosen metro pairs.
-
-    The graph must be connected. Path geometry must match its road edge
-    endpoints.
-    """
+    """Register shortest simple paths for the chosen metro pairs in a connected graph."""
     from itertools import islice
 
     import networkx as nx
@@ -186,19 +165,5 @@ def add_corridors(
             graph, by_id[a].coordinates, by_id[b].coordinates, weight="length"
         )
         for path_index, nodes in enumerate(islice(paths, corridors_config.k_paths)):
-            edges = list(zip(nodes, nodes[1:], strict=False))
-            length = sum(float(graph[u][v]["length"]) for u, v in edges)
-            geometry = []
-            segments = []
-            for u, v in edges:
-                data = graph[u][v]
-                points = [tuple(point) for point in data["geometry"]]
-                if points[0] == v and points[-1] == u:
-                    points.reverse()
-                if points[0] != u or points[-1] != v:
-                    raise ValueError(f"Road geometry does not match endpoints {u}, {v}")
-                geometry.extend(points if not geometry else points[1:])
-                if "segment_id" in data:
-                    segments.append(data["segment_id"])
-            registry[a, b, path_index] = CorridorPath(edges, segments, length, geometry)
+            registry[a, b, path_index] = list(zip(nodes, nodes[1:], strict=False))
     logger.info("Discovered %d paths for %d metro pairs", len(registry), len(pairs))

@@ -10,11 +10,13 @@ import geopandas as gpd
 import pandas as pd
 import pytest
 import yaml
-from shapely.geometry import Polygon
+from shapely.geometry import Polygon, box
 
 from netlab_topogen._config import ClusteringConfig
 from netlab_topogen._metro_clusters import MetroCluster, load_metro_clusters
 from netlab_topogen._naming import metro_slug
+
+BOUNDARY = Path("boundary.zip")
 
 
 @pytest.mark.parametrize("value", [None, 123])
@@ -24,6 +26,16 @@ def test_metro_slug_refuses_non_text_names(value):
     assert metro_slug("None") == "none"
 
 
+@pytest.fixture(autouse=True)
+def conus_boundary(monkeypatch):
+    def create_mask(path, crs):
+        assert path == BOUNDARY
+        mask = gpd.GeoDataFrame(geometry=[box(-125, 20, -60, 55)], crs="EPSG:4326")
+        return mask.to_crs(crs)
+
+    monkeypatch.setattr("netlab_topogen._geo_utils.create_conus_mask", create_mask)
+
+
 class TestMetroCluster:
     @pytest.fixture
     def sample_cluster(self):
@@ -31,7 +43,6 @@ class TestMetroCluster:
             metro_id="63217",
             name="new-york--newark",
             name_orig="New York--Newark, NY--NJ--CT",
-            land_area=8936.2,
             coordinates=(586515.2, 4506242.8),
             radius=53.4,
         )
@@ -41,7 +52,6 @@ class TestMetroCluster:
         assert sample_cluster.name == "new-york--newark"
         assert sample_cluster.name_orig == "New York--Newark, NY--NJ--CT"
 
-        assert sample_cluster.land_area == 8936.2
         assert sample_cluster.coordinates[0] == 586515.2
         assert sample_cluster.coordinates[1] == 4506242.8
         assert sample_cluster.radius == 53.4
@@ -121,6 +131,7 @@ class TestLoadMetroClusters:
 
         clusters = load_metro_clusters(
             uac_path=temp_uac_file,
+            conus_boundary_path=BOUNDARY,
             target_crs="EPSG:3857",
             clustering_config=replace(clustering_config, metro_clusters=3),
         )
@@ -143,6 +154,7 @@ class TestLoadMetroClusters:
         with pytest.raises(ValueError, match="Only 5 urban areas available"):
             load_metro_clusters(
                 uac_path=temp_uac_file,
+                conus_boundary_path=BOUNDARY,
                 target_crs="EPSG:3857",
                 clustering_config=replace(clustering_config, metro_clusters=10),
             )
@@ -155,6 +167,7 @@ class TestLoadMetroClusters:
         monkeypatch.setattr(gpd, "read_file", lambda *args, **kwargs: areas)
         clusters = load_metro_clusters(
             uac_path=temp_uac_file,
+            conus_boundary_path=BOUNDARY,
             target_crs="EPSG:3857",
             clustering_config=ClusteringConfig(
                 metro_clusters=1,
@@ -169,9 +182,10 @@ class TestLoadMetroClusters:
 
         clustering_config = ClusteringConfig()
 
-        with pytest.raises(FileNotFoundError, match="UAC file not found"):
+        with pytest.raises(OSError, match="Cannot read urban-area ZIP file"):
             load_metro_clusters(
                 uac_path=nonexistent_path,
+                conus_boundary_path=BOUNDARY,
                 target_crs="EPSG:3857",
                 clustering_config=replace(clustering_config, metro_clusters=3),
             )
@@ -181,6 +195,7 @@ class TestLoadMetroClusters:
 
         clusters = load_metro_clusters(
             uac_path=temp_uac_file,
+            conus_boundary_path=BOUNDARY,
             target_crs="EPSG:3857",
             clustering_config=replace(clustering_config, metro_clusters=2),
         )
@@ -196,6 +211,7 @@ class TestLoadMetroClusters:
 
         clusters = load_metro_clusters(
             uac_path=temp_uac_file,
+            conus_boundary_path=BOUNDARY,
             target_crs="EPSG:3857",
             clustering_config=replace(clustering_config, metro_clusters=1),
         )
@@ -208,6 +224,7 @@ class TestLoadMetroClusters:
 
         clusters = load_metro_clusters(
             uac_path=temp_uac_file,
+            conus_boundary_path=BOUNDARY,
             target_crs="EPSG:3857",
             clustering_config=replace(clustering_config, metro_clusters=1),
         )
@@ -219,6 +236,7 @@ class TestLoadMetroClusters:
 
         clusters = load_metro_clusters(
             uac_path=temp_uac_file,
+            conus_boundary_path=BOUNDARY,
             target_crs="EPSG:3857",
             clustering_config=replace(clustering_config, metro_clusters=1),
         )
@@ -229,8 +247,6 @@ class TestLoadMetroClusters:
         assert cluster.coordinates[1] == round(cluster.coordinates[1], 1)
 
         assert cluster.radius == round(cluster.radius, 2)
-
-        assert cluster.land_area == round(cluster.land_area, 2)
 
     @patch("netlab_topogen._geo_utils.create_conus_mask")
     def test_conus_filtering(self, mock_conus_mask, temp_uac_file, mock_uac_data):
@@ -321,8 +337,8 @@ def test_unmatched_override_does_not_fall_back_to_largest(tmp_path, monkeypatch)
     path.touch()
     frame = gpd.GeoDataFrame(
         {"NAME20": ["Actual Metro"], "UACE20": ["1"], "ALAND20": [1000]},
-        geometry=[Polygon([(0, 0), (0, 1), (1, 1), (0, 0)])],
-        crs="EPSG:5070",
+        geometry=[box(-100, 40, -99, 41)],
+        crs="EPSG:4326",
     )
     monkeypatch.setattr(gpd, "read_file", lambda *a, **kw: frame)
     with pytest.raises(ValueError, match="matched no metros"):
@@ -330,4 +346,5 @@ def test_unmatched_override_does_not_fall_back_to_largest(tmp_path, monkeypatch)
             path,
             "EPSG:5070",
             ClusteringConfig(metro_clusters=1, override_metro_clusters=["Typo"]),
+            BOUNDARY,
         )

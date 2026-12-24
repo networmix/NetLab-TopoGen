@@ -12,7 +12,7 @@ import numpy as np
 from numpy.typing import NDArray
 
 from netlab_topogen._corridors import add_corridors
-from netlab_topogen._highway_graph import build_highway_graph
+from netlab_topogen._highway_graph import _check_degrees, build_highway_graph
 from netlab_topogen._metro_clusters import MetroCluster, load_metro_clusters
 from netlab_topogen._numeric import decimal
 
@@ -32,7 +32,7 @@ logger = logging.getLogger(__name__)
 
 
 def _contract_degree2_chains(
-    G: nx.Graph, protected_nodes: set[tuple[float, float]] | None = None
+    G: nx.Graph, protected_nodes: set[tuple[float, float]]
 ) -> nx.Graph:
     """Contract chains without erasing alternative routes or distorting cycles.
 
@@ -44,8 +44,7 @@ def _contract_degree2_chains(
 
     import networkx as nx
 
-    protected = set() if protected_nodes is None else protected_nodes
-    terminals = {node for node in G if G.degree[node] != 2 or node in protected}
+    terminals = {node for node in G if G.degree[node] != 2 or node in protected_nodes}
     chains = defaultdict(list)
     visited = set()
     for start in sorted(terminals):
@@ -62,25 +61,21 @@ def _contract_degree2_chains(
             chains[tuple(sorted((path[0], path[-1])))].append(path)
 
     result = nx.Graph()
-    result.add_nodes_from((node, dict(G.nodes[node])) for node in sorted(terminals))
+    result.add_nodes_from(sorted(terminals))
 
     def add_path(path):
         canonical = min(path, list(reversed(path)))
         segment_id = blake2b(repr(canonical).encode(), digest_size=12).hexdigest()
         steps = [G[u][v] for u, v in zip(path, path[1:], strict=False)]
+        parts = tuple(step["length"] for step in steps)
         result.add_edge(
             path[0],
             path[-1],
-            length=sum(step["length"] for step in steps),
+            length=sum(parts),
+            length_parts=parts,
             road_weight=sum(step["road_weight"] for step in steps),
-            geometry=path,
             segment_id=segment_id,
         )
-        if len(steps) > 1:
-            # Keep the measured operands for export and the existing sum for routing.
-            result[path[0]][path[-1]]["length_parts"] = [
-                step["length"] for step in steps
-            ]
 
     for (start, end), paths in sorted(chains.items()):
         for path in paths:
@@ -281,49 +276,21 @@ def _build_corridor_routes(
         key = metro.coordinates  # (x, y) tuple
         anchor = anchors[metro.metro_id]
 
-        G.add_node(
-            key,
-            node_type="metro+highway" if G.has_node(key) else "metro",
-            x=key[0],
-            y=key[1],
-            name=metro.name,
-            name_orig=metro.name_orig,
-            radius=metro.radius,
-            metro_id=metro.metro_id,
-            land_area=metro.land_area,
-        )
-
-        dist_km = Point(metro.coordinates).distance(Point(anchor)) / 1000.0
+        G.add_node(key)
         if key == anchor:
             continue
+        dist_km = Point(key).distance(Point(anchor)) / 1000.0
         G.add_edge(
             key,
             anchor,
             edge_type="metro_anchor",
             length=dist_km,
-            geometry=[key, anchor],  # Straight line from representative point to road.
+            length_parts=(dist_km,),
         )
 
     logger.info(f"Added {len(metros)} metro nodes with anchor connections")
 
     logger.info("Discovering corridors")
     add_corridors(G, metros, anchors, corridors)
+    _check_degrees(G, validation, "integrated graph")
     return G, metros
-
-
-def validate_integrated_graph(
-    graph: nx.Graph, validation_config: ValidationConfig
-) -> None:
-    """Reject an integrated graph with a node degree above the threshold."""
-    max_degree = max(degree for _, degree in graph.degree)
-    if max_degree > validation_config.max_degree_threshold:
-        raise ValueError(
-            f"Maximum node degree {max_degree} exceeds threshold {validation_config.max_degree_threshold}"
-        )
-    high_degree_nodes = sum(
-        degree > validation_config.high_degree_warning for _, degree in graph.degree
-    )
-    if high_degree_nodes:
-        logger.warning(
-            f"Found {high_degree_nodes} nodes with degree > {validation_config.high_degree_warning}"
-        )

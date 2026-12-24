@@ -27,16 +27,14 @@ from netlab_topogen._metro_clusters import MetroCluster
 
 @pytest.fixture
 def discover(monkeypatch):
-    """Return the corridor paths the pipeline registers for metros and roads."""
+    """Run corridor discovery for the given metros and roads."""
 
     def run(places, roads, **corridor_settings):
         def point(name):
             x, y = places.get(name, name)
             return (x * 1000.0, y * 1000.0)
 
-        metros = [
-            MetroCluster(name, name, name, 1.0, point(name), 1.0) for name in places
-        ]
+        metros = [MetroCluster(name, name, name, point(name), 1.0) for name in places]
         graph = nx.Graph()
         for a, b, length in roads:
             graph.add_edge(
@@ -47,7 +45,7 @@ def discover(monkeypatch):
             )
         monkeypatch.setattr(pipeline, "load_metro_clusters", lambda **_: metros)
         monkeypatch.setattr(pipeline, "build_highway_graph", lambda **_: graph)
-        result, _ = pipeline._build_corridor_routes(
+        graph, _ = pipeline._build_corridor_routes(
             data_sources=DataSources(
                 *map(Path, ("uac.zip", "roads.zip", "boundary.zip"))
             ),
@@ -57,13 +55,20 @@ def discover(monkeypatch):
             corridors=CorridorsConfig(**corridor_settings),
             validation=ValidationConfig(max_metro_highway_distance=50),
         )
-        return result.graph["corridor_paths"]
+        return graph
 
     return run
 
 
-def pairs(paths):
-    return {a + b for a, b, _ in paths}
+def pairs(graph):
+    return {a + b for a, b, _ in graph.graph["corridor_paths"]}
+
+
+def lengths(graph):
+    return {
+        name: sum(graph.edges[edge]["length"] for edge in path)
+        for name, path in graph.graph["corridor_paths"].items()
+    }
 
 
 def test_line_is_joined_then_bypassed(discover):
@@ -72,9 +77,9 @@ def test_line_is_joined_then_bypassed(discover):
     # Nearest: A-B and C-D. Road order: CD 5, AB 10, BC 20, BD 25, AC 30, AD 35.
     # BC joins the two parts. Every corridor of the path is then a cut: BD
     # bypasses BC and CD, AC bypasses AB, and AD finds no cut left.
-    paths = discover(places, roads, k_nearest=1)
-    assert pairs(paths) == {"AB", "CD", "BC", "BD", "AC"}
-    assert {name: path.length for name, path in paths.items()} == {
+    graph = discover(places, roads, k_nearest=1)
+    assert pairs(graph) == {"AB", "CD", "BC", "BD", "AC"}
+    assert lengths(graph) == {
         ("A", "B", 0): 10,
         ("A", "C", 0): 30,
         ("B", "C", 0): 20,
@@ -115,14 +120,15 @@ def test_two_clusters_are_joined_and_bypassed_by_road_distance(discover):
     # Two nearest give each cluster its triangle. Across, by road: E3-W3 100,
     # E1-W3 110, E3-W1 112, then longer. The first joins the clusters and the
     # second bypasses it; W2-E1 stays out at 125 km by its shortest route.
-    paths = discover(places, roads, k_nearest=2)
+    graph = discover(places, roads, k_nearest=2)
     inner = {"W1W2", "W1W3", "W2W3", "E1E2", "E1E3", "E2E3"}
-    assert pairs(paths) == inner | {"E3W3", "E1W3"}
+    assert pairs(graph) == inner | {"E3W3", "E1W3"}
     # Both corridors across share the one 100 km road.
     shared = ((0.0, 10000.0), (100000.0, 10000.0))
     for name, length in [(("E3", "W3", 0), 100), (("E1", "W3", 0), 110)]:
-        assert paths[name].length == length
-        assert shared in paths[name].edges or shared[::-1] in paths[name].edges
+        assert lengths(graph)[name] == length
+        route = graph.graph["corridor_paths"][name]
+        assert shared in route or shared[::-1] in route
 
 
 def test_equal_road_distances_are_ordered_by_metro_id(discover):
@@ -131,14 +137,14 @@ def test_equal_road_distances_are_ordered_by_metro_id(discover):
     roads = [(hub, name, 10) for name in places]
     # Every pair is 20 km apart by road, so the order is AB, AC, AD, BC, BD, CD.
     # The join takes the first three; B-C and B-D bypass the cuts; C-D finds none.
-    paths = discover(places, roads, max_edge=0)
-    assert pairs(paths) == {"AB", "AC", "AD", "BC", "BD"}
+    graph = discover(places, roads, max_edge=0)
+    assert pairs(graph) == {"AB", "AC", "AD", "BC", "BD"}
 
 
 @pytest.mark.parametrize("settings", [{}, {"max_edge": 0}])
 def test_two_metros_get_one_corridor(discover, settings):
-    paths = discover({"A": (0, 0), "B": (10, 0)}, [("A", "B", 10)], **settings)
-    assert {name: path.length for name, path in paths.items()} == {("A", "B", 0): 10}
+    graph = discover({"A": (0, 0), "B": (10, 0)}, [("A", "B", 10)], **settings)
+    assert lengths(graph) == {("A", "B", 0): 10}
 
 
 @pytest.mark.parametrize(
@@ -173,8 +179,8 @@ def test_limits_only_exclude_nearest_pairs(discover, limits, expected):
 def test_limits_do_not_filter_routes(discover, limit):
     places = {"A": (0, 0), "B": (4, 0)}
     roads = [("A", (2, 1), 2.5), ((2, 1), "B", 2.5), ("A", (2, 2), 3), ((2, 2), "B", 3)]
-    paths = discover(places, roads, k_paths=2, max_corridor_distance=limit)
-    assert {name: path.length for name, path in paths.items()} == {
+    graph = discover(places, roads, k_paths=2, max_corridor_distance=limit)
+    assert lengths(graph) == {
         ("A", "B", 0): 5,
         ("A", "B", 1): 6,
     }
@@ -186,17 +192,19 @@ def test_road_distance_is_measured_between_anchors(discover):
     # B-D bypass. Counting B's access link would put A-D (45) before B-D (65).
     places = {"A": (0, 0), "B": (10, 30), "C": (25, 0), "D": (45, 0)}
     roads = [("A", (10, 0), 10), ((10, 0), "C", 15), ("C", "D", 20)]
-    paths = discover(places, roads, max_edge=0)
-    assert pairs(paths) == {"AB", "BC", "CD", "AC", "BD"}
-    assert paths["A", "B", 0].length == 40
-    assert paths["B", "D", 0].length == 65
+    graph = discover(places, roads, max_edge=0)
+    assert pairs(graph) == {"AB", "BC", "CD", "AC", "BD"}
+    assert lengths(graph)["A", "B", 0] == 40
+    assert lengths(graph)["B", "D", 0] == 65
 
 
 def test_road_distance_of_a_divided_road_is_exact():
     # 100 m and 200 m of one chain are 300,000 mm, although the chain's two
     # lengths in kilometres add up to 0.30000000000000004.
     road = LineString([(0, 0), (100, 0), (300, 0)])
-    graph = pipeline._contract_degree2_chains(_build_intersection_graph([road], 10.0))
+    graph = pipeline._contract_degree2_chains(
+        _build_intersection_graph([road], 10.0), set()
+    )
     ((_, _, chain),) = graph.edges(data=True)
     assert chain["length"] > 0.3
     ends = {"a": (0.0, 0.0), "b": (300.0, 0.0)}

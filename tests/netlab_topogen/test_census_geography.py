@@ -17,7 +17,6 @@ from shapely.geometry import LineString, box
 from netlab_topogen import _integrated_graph as pipeline
 from netlab_topogen import geography, geography_from_census, run, site_links, sites
 from netlab_topogen._census import _physical
-from netlab_topogen._corridors import CorridorPath
 from netlab_topogen._metro_clusters import MetroCluster
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -40,7 +39,7 @@ def fork_archives(tmp_path, monkeypatch):
     a, b, c = (-3000.0, 0.0), (40000.0, 0.0), (10000.0, 10000.0)
     x, y = (0.0, 0.0), (10000.0, 0.0)
     metros = [
-        MetroCluster(code, name, f"{name.upper()}--Side Town, ST", 1, point, radius)
+        MetroCluster(code, name, f"{name.upper()}--Side Town, ST", point, radius)
         for code, name, point, radius in [
             ("010", "a", a, 43.9),
             ("005", "b", b, 5),
@@ -70,7 +69,6 @@ def fork_archives(tmp_path, monkeypatch):
             graph.add_edge(
                 u,
                 v,
-                geometry=[u, v],
                 length=length,
                 road_weight=length * 1_000_000,
             )
@@ -90,7 +88,7 @@ def supply(tmp_path, monkeypatch):
         for key, path in archives.items():
             path.write_bytes(key.encode())
         metros = [
-            MetroCluster(code, name, name, 1, point, 1)
+            MetroCluster(code, name, name, point, 1)
             for code, (name, point) in places.items()
         ]
 
@@ -244,18 +242,20 @@ def test_census_marks_carriers_with_an_end_in_a_metro_circle():
         (17000.0, 0.0),
     ]
     metros = [
-        MetroCluster("1", "a", "a", 1, a, 5.0),
-        MetroCluster("2", "b", "b", 1, b, 5.0),
+        MetroCluster("1", "a", "a", a, 5.0),
+        MetroCluster("2", "b", "b", b, 5.0),
     ]
     graph = nx.Graph()
     for u, v in [(a, j1), (j5, b)]:
-        graph.add_edge(u, v, edge_type="metro_anchor", length=dist(u, v) / 1000)
+        graph.add_edge(
+            u, v, edge_type="metro_anchor", length_parts=(dist(u, v) / 1000,)
+        )
     roads = [(j1, j2), (j2, j3), (j3, j4), (j4, j5), (j1, j5)]
     for i, (u, v) in enumerate(roads, start=1):
-        graph.add_edge(u, v, segment_id=f"s{i}", length=dist(u, v) / 1000)
+        graph.add_edge(u, v, segment_id=f"s{i}", length_parts=(dist(u, v) / 1000,))
 
     def route(*points):
-        return CorridorPath(list(zip(points, points[1:], strict=False)), [], 0.0, [])
+        return list(zip(points, points[1:], strict=False))
 
     physical = _physical(
         graph,
@@ -296,15 +296,13 @@ def test_census_marks_carriers_with_an_end_in_a_metro_circle():
 def test_census_scales_access_lengths_and_radii_exactly():
     a, junction, b = (0.0, 0.0), (0.0, 8140.0), (20000.0, 8140.0)
     graph = nx.Graph()
-    graph.add_edge(a, junction, edge_type="metro_anchor", length=8.14)
-    graph.add_edge(junction, b, segment_id="road", length=20.0)
+    graph.add_edge(a, junction, edge_type="metro_anchor", length_parts=(8.14,))
+    graph.add_edge(junction, b, segment_id="road", length_parts=(20.0,))
     metros = [
-        MetroCluster("1", "a", "a", 1, a, 8.14),
-        MetroCluster("2", "b", "b", 1, b, 0),
+        MetroCluster("1", "a", "a", a, 8.14),
+        MetroCluster("2", "b", "b", b, 0),
     ]
-    path = CorridorPath(
-        [(a, junction), (junction, b)], ["road"], 28.14, [a, junction, b]
-    )
+    path = [(a, junction), (junction, b)]
     physical = _physical(
         graph, metros, {("1", "2", 0): path}, "EPSG:5070", units_per_kilometre=1000
     )
@@ -373,7 +371,7 @@ def test_census_refuses_an_area_name_that_a_model_would_substitute(
     places = {"010": ("a", (0.0, 0.0)), "020": ("b", (9000.0, 0.0))}
     archives = supply(places, [((1000.0, 0.0), (8000.0, 0.0), 7)])
     metros = [
-        MetroCluster(code, slug, name if code == "020" else slug, 1, point, 1)
+        MetroCluster(code, slug, name if code == "020" else slug, point, 1)
         for code, (slug, point) in places.items()
     ]
     monkeypatch.setattr(pipeline, "load_metro_clusters", lambda **_: metros)
