@@ -12,6 +12,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `builtin_steps()` returns the built-in recipe registry. `run` accepts a
   recorded prefix and a checkpoint callback. `StepRecord` and `Origins`
   are public.
+- `check_recipe(recipe, steps)` checks the form of a recipe without running it.
+  `check_records(records)` checks the fields of step records and that their
+  digests follow each other.
 - `augment` multiplies the capacity of chosen links between `sizing` and
   `wiring`. The step's record lists each raised link with its capacity before
   and after.
@@ -22,6 +25,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- `run` refuses a malformed entry or an unknown step before it calls the first
+  step. It used to run the steps before that entry.
 - `equipment` and `ports` refuse names that match no device, site-wire role
   pair, or installed platform in `platforms`, `optics`, and `ports_per_card`.
   Use separate assignment maps for projects with different applicable names.

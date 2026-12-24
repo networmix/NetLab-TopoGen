@@ -1,6 +1,7 @@
 """Witnesses for recipe steps that pass validated models, and their build records."""
 
 import json
+import re
 import subprocess
 import sys
 from hashlib import sha256
@@ -21,7 +22,14 @@ from netlab_model import (
 )
 
 import netlab_topogen._recipe as recipe_module
-from netlab_topogen import RecipePosition, Step, run, traffic
+from netlab_topogen import (
+    RecipePosition,
+    Step,
+    check_recipe,
+    check_records,
+    run,
+    traffic,
+)
 from netlab_topogen import geography as geography_step
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -174,6 +182,8 @@ def test_public_recipe_exports_after_cli_and_geography_imports():
         "add",
         "augment",
         "builtin_steps",
+        "check_recipe",
+        "check_records",
         "equipment",
         "geography",
         "geography_from_census",
@@ -513,11 +523,45 @@ def test_steps_that_keep_their_model_reuse_the_written_digest(monkeypatch):
     ]
 
 
-@pytest.mark.parametrize("entry", [{}, ["echo"], {"echo": {}, "other": {}}, {1: {}}])
-def test_bad_entry_identifies_its_position(entry):
-    with pytest.raises(ValueError, match=r"recipe\[1\]") as error:
-        run([{"echo": {}}, entry], steps={"echo": Step(keep)})
-    assert error.value.recipe_position == RecipePosition(1, None)
+@pytest.mark.parametrize(
+    ("entry", "name", "message"),
+    [
+        ({}, None, "expected one step, got none"),
+        (["echo"], None, "expected a mapping naming one step"),
+        ({"echo": {}, "other": {}}, None, "expected one step, got echo, other"),
+        ({1: {}}, None, "expected a nonempty step name, got 1"),
+        ({"other": {}}, "other", "no step definition"),
+        ({"echo": None}, "echo", "expected a parameter mapping"),
+    ],
+)
+def test_bad_entry_is_refused_at_its_position_before_the_first_step(
+    entry, name, message
+):
+    def echo(model):
+        pytest.fail("a step ran")
+
+    recipe, steps = [{"echo": {}}, entry], {"echo": Step(echo)}
+    for check in (
+        lambda: check_recipe(recipe, steps),
+        lambda: run(recipe, steps=steps),
+    ):
+        with pytest.raises(ValueError) as error:
+            check()
+        assert str(error.value) == message
+        assert error.value.recipe_position == RecipePosition(1, name)
+        assert error.value.__notes__ == ["recipe[1]" + (f"[{name!r}]" if name else "")]
+
+
+def test_bad_entry_after_a_prefix_keeps_its_position_in_the_whole_recipe():
+    first, record = run(GEOGRAPHY, steps=STEPS)
+    with pytest.raises(ValueError, match="no step definition") as error:
+        run([*LINKS, {"other": {}}], steps=STEPS, start=first, prefix=record)
+    assert error.value.recipe_position == RecipePosition(2, "other")
+
+
+def test_recipe_may_come_from_a_generator():
+    entries = ({"echo": {}} for _ in range(2))
+    assert len(run(entries, steps={"echo": Step(keep)})[1]) == 2
 
 
 @pytest.mark.parametrize("recipe", [{"echo": {}}, {"echo"}], ids=["mapping", "set"])
@@ -531,7 +575,7 @@ def test_recipe_requires_an_ordered_iterable_of_entries(recipe):
 def test_blank_step_name_is_refused_even_when_registered(name):
     with pytest.raises(ValueError) as error:
         run([{name: {}}], steps={name: Step(keep)})
-    assert str(error.value) == f"recipe[0]: expected a nonempty step name, got {name!r}"
+    assert str(error.value) == f"expected a nonempty step name, got {name!r}"
     assert error.value.recipe_position == RecipePosition(0, None)
 
 
@@ -792,8 +836,41 @@ def test_resume_refuses_start_with_a_different_written_digest(suffix):
     _, prefix = run(GEOGRAPHY, steps=STEPS)
     other, _ = run([{"geography": {"xb": 31}}], steps=STEPS)
 
-    with pytest.raises(ValueError, match="start model digest does not match"):
+    with pytest.raises(ValueError, match="output_digest does not match the model"):
         run(suffix, steps=STEPS, start=other, prefix=prefix)
+
+
+@pytest.mark.parametrize(
+    ("index", "change", "message"),
+    [
+        (0, {"output_digest": "sha256:" + "0" * 64}, "record[1]['links']: does not"),
+        (1, {"input_digest": "sha256:" + "0" * 64}, "record[1]['links']: does not"),
+        (0, {"input_digest": "0" * 64}, "is not a SHA-256 digest"),
+        (0, {"input_digests": {"file": 1}}, "1 is not a SHA-256 digest"),
+        (0, {"input_digests": None}, "input_digests must map names"),
+        (0, {"parameters": {1: 2}}, "parameters must map names"),
+        (1, {"failure_pools": []}, "failure_pools must map names"),
+        (0, {"name": " "}, "record[0]: expected a nonempty step name"),
+        (0, {"note": "x"}, "record[0]: unknown field 'note'"),
+    ],
+)
+def test_records_that_do_not_describe_one_recipe_are_refused(index, change, message):
+    model, records = run(GEOGRAPHY + LINKS, steps=STEPS)
+    digest = model_digest(written(model))
+    check_records(records, model_digest=digest)
+    records[index] = {**records[index], **change}
+    for check in (
+        lambda: check_records(records, model_digest=digest),
+        lambda: run([], steps=STEPS, start=model, prefix=records),
+    ):
+        with pytest.raises(ValueError, match=re.escape(message)):
+            check()
+
+
+@pytest.mark.parametrize("records", [[], {}, [None]])
+def test_missing_records_are_refused(records):
+    with pytest.raises(ValueError, match="expected a"):
+        check_records(records)
 
 
 def test_wiring_reads_the_same_nested_tags_full_and_resumed(tmp_path):

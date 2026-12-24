@@ -79,6 +79,10 @@ An exception from a recipe entry keeps its type and has a
 zero-based and its `name` holds the step name when the entry supplies one.
 For example, the note `recipe[1]['sites']` identifies the second entry.
 
+`run` checks the form of all entries before it calls the first step: each maps
+the name of one step definition to its parameters. `check_recipe(recipe, steps)`
+makes only this check. Each step checks its own parameters when it runs.
+
 TopoGen leaves the model's bandwidth resolution unchanged. Choose a fixed
 `units.resolution` small enough to represent the smallest positive capacity
 the solver will see, including the capacity left after a circuit cut.
@@ -117,9 +121,11 @@ saved with `write_model(model, compact=True)`, the first `input_digest` matches 
 last `output_digest`.
 
 Pass `prefix=` with the records that produced `start=` to keep the original
-step indices and return the combined record. The digest of `start=` must match
-the last `output_digest` in the prefix, even when the remaining recipe is empty.
-Pass an `Origins(start_model)`
+step indices and return the combined record. Each record must have the fields
+above and start with the digest at which the one before it ended. The digest of
+`start=` must match the last `output_digest` in the prefix, even when the
+remaining recipe is empty. `check_records(records, model_digest=...)` makes the
+same checks on stored records. Pass an `Origins(start_model)`
 tracker to the first run and its `copy()` to each continuation to retain the
 locations of declarations from earlier steps. A `checkpoint(model, record)`
 callback sees the current model and the live record after each new step,

@@ -10,6 +10,8 @@ from ._recipe import RecipePosition as RecipePosition
 from ._recipe import Step as Step
 from ._recipe import StepRecord as StepRecord
 from ._recipe import add as add
+from ._recipe import check_recipe as check_recipe
+from ._recipe import check_records as check_records
 from ._recipe import run as run
 from ._site_links import site_links as site_links
 from ._sites import sites as sites
@@ -44,6 +46,8 @@ __all__ = [
     "add",
     "augment",
     "builtin_steps",
+    "check_recipe",
+    "check_records",
     "equipment",
     "geography",
     "geography_from_census",

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import re
 from collections.abc import Callable, Iterable, Mapping, Sequence, Set
 from copy import deepcopy
 from dataclasses import dataclass
@@ -112,6 +113,10 @@ class StepRecord(_StepAnswer):
     input_digests: dict[str, str]
     output_digest: str
     failure_pools: NotRequired[FailurePools]
+
+
+_IS_DIGEST = re.compile("sha256:[0-9a-f]{64}").fullmatch
+_RESULTS = ("failure_pools", "augmented_links")
 
 
 def _digest(data: bytes) -> str:
@@ -225,8 +230,88 @@ def _arguments(
 
 def _locate_error(error: Exception, index: int, name: str | None) -> None:
     error.recipe_position = RecipePosition(index, name)  # pyright: ignore[reportAttributeAccessIssue]
-    if name is not None:
-        error.add_note(f"recipe[{index}][{name!r}]")
+    error.add_note(f"recipe[{index}]" + ("" if name is None else f"[{name!r}]"))
+
+
+def _entries(
+    recipe: object, steps: Mapping[str, Step], first: int = 0
+) -> list[tuple[int, str, _Parameters]]:
+    if isinstance(recipe, (Mapping, Set, str, bytes)) or not isinstance(
+        recipe, Iterable
+    ):
+        raise ValueError("recipe must be an ordered iterable of step entries")
+    entries = []
+    for index, entry in enumerate(recipe, first):
+        name = None
+        try:
+            if not isinstance(entry, Mapping):
+                raise ValueError("expected a mapping naming one step")
+            if len(entry) != 1:
+                names = ", ".join(map(str, entry)) or "none"
+                raise ValueError(f"expected one step, got {names}")
+            ((key, parameters),) = entry.items()
+            if not isinstance(key, str) or not key.strip():
+                raise ValueError(f"expected a nonempty step name, got {key!r}")
+            name = key
+            if name not in steps:
+                raise ValueError("no step definition")
+            if not isinstance(parameters, Mapping):
+                raise ValueError("expected a parameter mapping")
+        except ValueError as exc:
+            _locate_error(exc, index, name)
+            raise
+        entries.append((index, name, parameters))
+    return entries
+
+
+def check_recipe(recipe: Iterable[object], steps: Mapping[str, Step]) -> None:
+    """Check that each entry maps the name of one of *steps* to its parameters.
+
+    ``run`` checks this before it calls the first step. The parameters are for
+    each step to check. The ``ValueError`` has the ``recipe_position``.
+    """
+    _entries(recipe, steps)
+
+
+def check_records(
+    records: Sequence[Mapping[str, object]], *, model_digest: str | None = None
+) -> None:
+    """Check the fields of step records and that each continues the one before.
+
+    With *model_digest*, the last record must end with that model. ``run`` checks
+    its ``prefix`` so. The ``ValueError`` names the record.
+    """
+    if not isinstance(records, (list, tuple)) or not records:
+        raise ValueError("expected a nonempty list of step records")
+    previous, where = None, ""
+    for index, record in enumerate(records):
+        where = f"record[{index}]"
+        if not isinstance(record, Mapping):
+            raise ValueError(f"{where}: expected a mapping")
+        if unknown := [key for key in record if key not in StepRecord.__annotations__]:
+            raise ValueError(f"{where}: unknown field {unknown[0]!r}")
+        name = record.get("name")
+        if not isinstance(name, str) or not name.strip():
+            raise ValueError(f"{where}: expected a nonempty step name, got {name!r}")
+        where += f"[{name!r}]"
+        results = (field for field in _RESULTS if field in record)
+        for field in ("parameters", "input_digests", *results):
+            value = record.get(field)
+            if not isinstance(value, Mapping) or any(
+                type(key) is not str for key in value
+            ):
+                raise ValueError(f"{where}: {field} must map names to values")
+        first, last = record.get("input_digest"), record.get("output_digest")
+        for digest in (first, last, *cast(_Document, record["input_digests"]).values()):
+            if not isinstance(digest, str) or not _IS_DIGEST(digest):
+                raise ValueError(f"{where}: {digest!r} is not a SHA-256 digest")
+        if previous is not None and first != previous:
+            raise ValueError(
+                f"{where}: does not continue the digest of the step before"
+            )
+        previous = last
+    if model_digest is not None and previous != model_digest:
+        raise ValueError(f"{where}: output_digest does not match the model")
 
 
 def run(
@@ -243,15 +328,15 @@ def run(
     Each step receives the previous step's model, starting from ``start`` (an empty
     model when omitted). A step may write only the sections it declares: the written
     documents before and after the step differ nowhere else.
+    The form of every entry is checked before the first step, as by ``check_recipe``.
     To continue a recipe, pass its remaining entries, the matching model as
-    ``start`` and its preceding records as ``prefix``. The written model's digest
-    must match the prefix's last ``output_digest``. Pass the same
+    ``start`` and its preceding records as ``prefix``. The records must follow
+    each other and end with the written model, as by ``check_records``. Pass the same
     ``origins`` tracker (or a copy) to preserve earlier declaration locations.
     ``checkpoint`` observes the model and the current record after each new step.
     Copy the record entries to retain them and copy the tracker before running another branch.
     """
-    if isinstance(recipe, (Mapping, Set, str, bytes)):
-        raise ValueError("recipe must be an ordered iterable of step entries")
+    entries = _entries(recipe, steps, len(prefix))
     if prefix and start is None:
         raise ValueError("prefix requires its matching start model")
     model = _start(start)
@@ -265,33 +350,16 @@ def run(
         document_digest = None
         if record:
             document_digest = _written_digest(model)
-            if document_digest != record[-1]["output_digest"]:
-                raise ValueError(
-                    "start model digest does not match the prefix's last output_digest"
-                )
+            check_records(prefix, model_digest=document_digest)
             record[-1].pop("failure_pools", None)
-        for index, entry in enumerate(recipe, len(record)):
+        for index, name, parameters in entries:
             if document_digest is None:
                 try:
                     document_digest = _written_digest(model)
                 except Exception as exc:
                     exc.add_note("start")
                     raise
-            location = f"recipe[{index}]"
-            name = None
             try:
-                if not isinstance(entry, Mapping) or len(entry) != 1:
-                    raise ValueError(f"{location}: expected a mapping naming one step")
-                ((key, parameters),) = entry.items()
-                if not isinstance(key, str) or not key.strip():
-                    raise ValueError(
-                        f"{location}: expected a nonempty step name, got {key!r}"
-                    )
-                name = key
-                if name not in steps:
-                    raise ValueError("no step definition")
-                if not isinstance(parameters, Mapping):
-                    raise ValueError("expected a parameter mapping")
                 step = steps[name]
                 if step.reads and document is None:
                     document = cast(_Document, model_document(model))
