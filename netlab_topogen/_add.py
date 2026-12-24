@@ -16,24 +16,6 @@ from netlab_model import (
     model_document,
 )
 
-SECTIONS = (
-    "network",
-    "physical",
-    "domains",
-    "demands",
-    "failures",
-    "questions",
-    "components",
-    "results",
-    "vars",
-    "blueprints",
-    "rules",
-    "units",
-    "maintenance",
-    "health",
-    "campaigns",
-)
-
 
 def _merge(target: dict, additions: Mapping, path: tuple = ()) -> None:
     for key, value in additions.items():

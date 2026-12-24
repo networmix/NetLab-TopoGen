@@ -11,6 +11,7 @@ from pathlib import Path
 from typing import NotRequired, TypedDict, cast
 
 from netlab_model import (
+    MODEL_SECTIONS,
     Document,
     Index,
     Model,
@@ -23,7 +24,7 @@ from netlab_model import (
     write_model,
 )
 
-from ._add import SECTIONS, Origins, insert
+from ._add import Origins, insert
 from ._failure_pools import FailurePools, failure_pools
 
 _Document = dict[str, object]
@@ -90,7 +91,7 @@ class _AddStep(Step):
         return self.files
 
 
-add: Step = _AddStep(insert, writes=SECTIONS, files=("file",))
+add: Step = _AddStep(insert, writes=MODEL_SECTIONS, files=("file",))
 
 
 class CapacityChange(TypedDict):
@@ -246,7 +247,7 @@ def run(
     ``start`` and its preceding records as ``prefix``. Pass the same
     ``origins`` tracker (or a copy) to preserve earlier declaration locations.
     ``checkpoint`` observes the model and the current record after each new step.
-    Copy the record to retain it and copy the tracker before running another branch.
+    Copy the record entries to retain them and copy the tracker before running another branch.
     """
     if isinstance(recipe, (Mapping, Set, str, bytes)):
         raise ValueError("recipe must be an ordered iterable of step entries")
