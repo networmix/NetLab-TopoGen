@@ -81,7 +81,9 @@ For example, the note `recipe[1]['sites']` identifies the second entry.
 
 `run` checks the form of all entries before it calls the first step: each maps
 the name of one step definition to its parameters. `check_recipe(recipe, steps)`
-makes only this check. Each step checks its own parameters when it runs.
+makes only this check. Each step checks its own parameters when it runs. The
+recipe may be a generator. `run` reads it to the end first and keeps the parameters
+as they were when each entry came.
 
 TopoGen leaves the model's bandwidth resolution unchanged. Choose a fixed
 `units.resolution` small enough to represent the smallest positive capacity

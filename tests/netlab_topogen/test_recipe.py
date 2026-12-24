@@ -564,6 +564,36 @@ def test_recipe_may_come_from_a_generator():
     assert len(run(entries, steps={"echo": Step(keep)})[1]) == 2
 
 
+def test_a_generator_may_reuse_its_parameters_for_the_next_entry():
+    seen = []
+
+    def note(model, **parameters):
+        seen.append(parameters)
+        return model
+
+    def entries():
+        parameters = {"options": {"names": []}}
+        for name in ("left", "right"):
+            parameters["name"] = name
+            parameters["options"]["names"].append(name)
+            yield {"note": parameters}
+
+    _, record = run(entries(), steps={"note": Step(note)})
+    assert seen == [
+        {"options": {"names": ["left"]}, "name": "left"},
+        {"options": {"names": ["left", "right"]}, "name": "right"},
+    ]
+    assert [entry["parameters"] for entry in record] == seen
+
+
+def test_a_parameter_that_cannot_be_copied_is_refused_by_its_own_step():
+    entries = [{"echo": {}}, {"echo": {"names": (name for name in "ab")}}]
+    with pytest.raises(TypeError) as error:
+        run(entries, steps={"echo": Step(keep)})
+    assert str(error.value) == "non-file parameters must use plain JSON values"
+    assert error.value.recipe_position == RecipePosition(1, "echo")
+
+
 @pytest.mark.parametrize("recipe", [{"echo": {}}, {"echo"}], ids=["mapping", "set"])
 def test_recipe_requires_an_ordered_iterable_of_entries(recipe):
     with pytest.raises(ValueError) as error:

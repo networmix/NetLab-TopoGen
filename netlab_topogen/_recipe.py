@@ -233,6 +233,16 @@ def _locate_error(error: Exception, index: int, name: str | None) -> None:
     error.add_note(f"recipe[{index}]" + ("" if name is None else f"[{name!r}]"))
 
 
+def _parameter_values(parameters: _Parameters) -> _Parameters:
+    # A generator may change the same map for its next entry.
+    values = dict(parameters)
+    try:
+        return deepcopy(values)
+    except Exception:
+        # No plain value does this: the step refuses it at its turn.
+        return values
+
+
 def _entries(
     recipe: object, steps: Mapping[str, Step], first: int = 0
 ) -> list[tuple[int, str, _Parameters]]:
@@ -260,7 +270,7 @@ def _entries(
         except ValueError as exc:
             _locate_error(exc, index, name)
             raise
-        entries.append((index, name, parameters))
+        entries.append((index, name, _parameter_values(parameters)))
     return entries
 
 
