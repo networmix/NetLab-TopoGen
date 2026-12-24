@@ -139,7 +139,8 @@ def _outcomes(document, kind, *, names="**", by=None):
     for i, cause in enumerate(cases.causes):
         if not cause:
             continue
-        live = base | case_capacities(model, request.network, cases.circuits[i])
+        lower = case_capacities(model, request.network, cases.circuits[i])
+        live = base | {row: from_a for row, (from_a, _) in lower.items()}
         live.update(dict.fromkeys(cases.links.targets_at(i), 0))
         left = right = 0
         for row, rate in live.items():
