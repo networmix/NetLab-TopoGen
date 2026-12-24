@@ -13,10 +13,10 @@ from fractions import Fraction
 from typing import TYPE_CHECKING, TypeGuard, TypeVar, cast
 
 import numpy as np
-from netlab_model import Absent, Model, build_model, model_document, select
+from netlab_model import Model, build_model, model_document, select
 from numpy.typing import NDArray
 
-from ._geography import _length_unit, _units_per_kilometre
+from ._geography import _units_per_kilometre
 from ._numeric import decimal
 from ._recipe import Step, _ModelFileStep
 from ._sites import _metro_places
@@ -610,14 +610,6 @@ def _generate(
     return matrices
 
 
-def _rate_unit(model: Model) -> str:
-    unit = model.units.rate
-    if isinstance(unit, Absent):
-        return "Gb/s"
-    assert isinstance(unit.value, str)
-    return unit.value
-
-
 def _has_reference(value: object) -> bool:
     if isinstance(value, dict):
         return any(_has_reference(child) for child in value.values())
@@ -661,14 +653,16 @@ def _traffic(model: Model, /, *, file: Model | None = None, **parameters) -> Mod
         raise ValueError(f"{source.name}: a traffic file must contain demands")
     demands = saved["demands"]
     has_distance = _check_literal_demands(demands, source.name)
-    source_unit, target_unit = _rate_unit(file), _rate_unit(model)
+    source_unit = file.units.effective_rate
+    target_unit = model.units.effective_rate
     if source_unit != target_unit:
         raise ValueError(
             f"{source.name}: traffic rate unit {source_unit!r} differs "
             f"from recipe rate unit {target_unit!r}"
         )
     if has_distance:
-        source_length, target_length = _length_unit(file), _length_unit(model)
+        source_length = file.units.effective_length
+        target_length = model.units.effective_length
         if source_length != target_length:
             raise ValueError(
                 f"{source.name}: traffic length unit {source_length!r} differs "

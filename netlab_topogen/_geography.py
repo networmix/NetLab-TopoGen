@@ -1,7 +1,6 @@
 """Read a geography model file as a recipe step."""
 
 from netlab_model import (
-    Absent,
     Model,
     Refused,
     State,
@@ -54,24 +53,8 @@ def _check_geography(table: Table) -> None:
                     )
 
 
-def _length_unit(model: Model) -> str:
-    unit = model.units.length
-    if isinstance(unit, Absent):
-        return "km"
-    assert isinstance(unit.value, str)
-    return unit.value
-
-
 def _units_per_kilometre(model: Model) -> int:
-    return 1000 if _length_unit(model) == "m" else 1
-
-
-def _time_unit(model: Model) -> str:
-    unit = model.units.time
-    if isinstance(unit, Absent):
-        return "s"
-    assert isinstance(unit.value, str)
-    return unit.value
+    return 1000 if model.units.effective_length == "m" else 1
 
 
 def _declares_time(physical: object) -> bool:
@@ -93,7 +76,8 @@ def _read_geography(model: Model, /, *, file: Model) -> Model:
             raise ValueError(
                 "a geography file must contain physical and may also contain units"
             )
-        source_unit, recipe_unit = _length_unit(file), _length_unit(model)
+        source_unit = file.units.effective_length
+        recipe_unit = model.units.effective_length
         if source_unit != recipe_unit:
             raise ValueError(
                 f"geography length unit {source_unit!r} differs "
@@ -101,7 +85,8 @@ def _read_geography(model: Model, /, *, file: Model) -> Model:
             )
         _check_geography(file.physical)
         physical = geography_document["physical"]
-        source_time, recipe_time = _time_unit(file), _time_unit(model)
+        source_time = file.units.effective_time
+        recipe_time = model.units.effective_time
         if source_time != recipe_time and _declares_time(physical):
             raise ValueError(
                 f"geography time unit {source_time!r} differs "

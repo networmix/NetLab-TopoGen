@@ -1,10 +1,9 @@
 """Measure the failure law's pools on a finished model."""
 
-from collections.abc import Mapping
 from fractions import Fraction
 from typing import TypedDict
 
-from netlab_model import Model, Refused, Rows, failure_pool
+from netlab_model import Model, failure_pool
 
 from ._numeric import decimal
 
@@ -28,34 +27,21 @@ class FailurePools(TypedDict):
     fabric: int
 
 
-def _pool(model: Model, selection: Mapping[str, object]) -> Rows | None:
-    try:
-        return failure_pool(model, selection)
-    except Refused as error:
-        if (
-            len(error.refusals) == 1
-            and error.refusals[0].rule == "selection-finds-nothing"
-        ):
-            return None
-        raise
-
-
 def failure_pools(model: Model) -> FailurePools:
     """Measure failure-set membership on the built model."""
-    pools = {name: _pool(model, selection) for name, selection in _SELECTORS.items()}
-    counts = {
-        name: len(pool.rows) if pool is not None else 0 for name, pool in pools.items()
+    pools = {
+        name: failure_pool(model, selection, allow_empty=True).rows
+        for name, selection in _SELECTORS.items()
     }
+    counts = {name: len(rows) for name, rows in pools.items()}
     length = Fraction()
-    if (segments := pools["segment"]) is not None:
-        physical = model.physical
-        lengths = physical.effective("length").value.decode(segments.rows)
-        for address, value in zip(
-            physical.address(segments.rows), lengths, strict=True
-        ):
-            if not isinstance(value, (int, float, Fraction)):
-                raise ValueError(f"segment pool: {address!r} needs a length")
-            length += decimal(value)
+    physical = model.physical
+    segments = pools["segment"]
+    lengths = physical.effective("length").value.decode(segments)
+    for address, value in zip(physical.address(segments), lengths, strict=True):
+        if not isinstance(value, (int, float, Fraction)):
+            raise ValueError(f"segment pool: {address!r} needs a length")
+        length += decimal(value)
     return {
         "segment": counts["segment"],
         "segment_length": length.numerator
