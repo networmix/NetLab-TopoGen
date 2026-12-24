@@ -28,6 +28,7 @@ from ._failure_pools import FailurePools, failure_pools
 
 _Document = dict[str, object]
 _Parameters = Mapping[str, object]
+Capacity = int | float | dict[str, int | float]
 _MISSING = object()
 
 
@@ -65,6 +66,12 @@ class Step:
     def _file_parameters(self, parameters: _Parameters) -> tuple[str, ...]:
         return self.files
 
+    def _answer(
+        self, before: Model, after: Model, record: Sequence[_StepRecord]
+    ) -> _StepAnswer:
+        """What the step adds to its record, given the entries before it."""
+        return {}
+
 
 class _ModelFileStep(Step):
     def _file_argument(self, path: str | Path, data: bytes) -> Model:
@@ -86,7 +93,16 @@ class _AddStep(Step):
 add: Step = _AddStep(insert, writes=SECTIONS, files=("file",))
 
 
-class _StepRecord(TypedDict):
+class CapacityChange(TypedDict):
+    before: Capacity
+    after: Capacity
+
+
+class _StepAnswer(TypedDict):
+    augmented_links: NotRequired[dict[str, CapacityChange]]
+
+
+class _StepRecord(_StepAnswer):
     name: str
     parameters: _Document
     input_digest: str
@@ -290,6 +306,7 @@ def _run_steps(
                     raise TypeError(
                         f"a step must return a Model, got {type(after).__name__}"
                     )
+                answer = step._answer(model, after, record)
                 output_digest = document_digest
                 if after is not model:
                     if document is None:
@@ -310,6 +327,7 @@ def _run_steps(
                     "input_digest": document_digest,
                     "input_digests": input_digests,
                     "output_digest": output_digest,
+                    **answer,
                 }
             )
             document_digest = output_digest

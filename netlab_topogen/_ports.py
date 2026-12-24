@@ -379,13 +379,23 @@ def _place_ports(
     kinds = links.effective("attrs.kind").value
     carrier_kinds = places.effective("attrs.kind").value
     forwards = links.column("forwards")
+    held_by = links.column("held_by")
     touched: set[int] = set()
     remove_rows: set[int] = set()
     assignments = []
 
     for row, name, a, b, count in wires:
         targets = named_via.targets_at(row)
-        if links.circuit_carriers(row) or (count and not len(targets)):
+        circuits = links.circuit_carriers(row)
+        if count and not circuits and not len(targets):
+            top = row
+            while (holder := cast(int, held_by.value_at(top))) != -1:
+                top = holder
+            raise ValueError(
+                f"link {links.addresses[top]!r} has no route: write `via` with the "
+                "cable or corridor it runs over"
+            )
+        if circuits:
             raise ValueError(
                 f"wire {links.identity(row)!r}: ports require one bare carrier in via"
             )

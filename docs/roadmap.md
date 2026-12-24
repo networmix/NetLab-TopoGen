@@ -48,6 +48,7 @@ available until its row says so.
 | RECIPE-SITE-LINKS | Connect sites with stable names and positive recipe capacities. Derive integer metrics from metro cable arcs and corridor lengths. | RECIPE-SITES | not needed | implemented | [Site links recipe](recipes.md#connect-sites), [site links tests](../tests/netlab_topogen/test_site_links.py) |
 | RECIPE-TRAFFIC | Generate uniform, gravity or hose demand matrices in model units, or reuse a frozen matrix. Gravity and hose support hard same-metro exclusion. | RECIPE-SITES | not needed | implemented | [Traffic recipe](recipes.md#generate-or-replay-traffic), [traffic tests](../tests/netlab_topogen/test_traffic.py) |
 | RECIPE-SIZING | Provision plain site links from the selected traffic matrix before wiring. Without an explicit quantum, round fractional requirements up to a whole model unit. | RECIPE-SITE-LINKS, RECIPE-TRAFFIC | not needed | implemented | [Sizing recipe](recipes.md#size-site-links-from-traffic), [sizing tests](../tests/netlab_topogen/test_sizing.py) |
+| RECIPE-AUGMENT | Multiply the capacity of chosen links after sizing and before wiring, keeping their route and metric. Record each raised link with its capacity before and after. | RECIPE-SIZING | not needed | implemented | [Augment recipe](recipes.md#raise-the-capacity-of-chosen-links), [augment tests](../tests/netlab_topogen/test_augment.py) |
 | SITE-BLUEPRINTS | Package the `single_router`, `clos_l16_s4`, `dragonfly_a3_h2_g7`, `dragonfly_custom_g4` and `dc_region` blueprints as a NetLab-Model library. | – | not needed | implemented | [Site blueprints](recipes.md#site-blueprints), [tests](../tests/netlab_topogen/test_site_blueprints.py) |
 | RECIPE-WIRING | Apply PoP and data-centre designs, pair edge devices and preserve each site link's budget exactly in both directions. A positive wire or surviving circuit capacity below the fixed quantum is refused by the solver. Set a finer resolution. | RECIPE-SIZING, WIRE-SPLIT, SITE-BLUEPRINTS | not needed | implemented | [Wiring recipe](recipes.md#wire-a-sized-site-network), [wiring tests](../tests/netlab_topogen/test_wiring.py) |
 | RECIPE-EQUIPMENT | Assign platforms by role and fit both ends of each site wire from the component library, leaving fabric optics unchanged. | RECIPE-WIRING | not needed | implemented | [Equipment recipe](recipes.md#equip-a-wired-network), [equipment tests](../tests/netlab_topogen/test_equipment.py) |
@@ -79,5 +80,11 @@ Not scheduled. One entry per item: what it is, and why it is not scheduled or wh
   b[2], b[3]` (`_device_cycle` in `netlab_topogen/_wiring.py`), so a link of two lines can end on `b[2]` and `b[3]`
   alone. Taking a device of the smaller group more often would break the even line count per device, so first decide
   which of the two matters more.
+- **Augmentation that keeps earlier wiring**: add the wires of an augmented link after `wiring`, so that every earlier wire
+  keeps its devices. Today `wiring` runs on the raised budgets, and with `wire_capacity` a larger budget can move wires of
+  other links to other devices of the same site. Worth doing once users plan work on a network in service instead of
+  comparing two designs.
+- **Augmentation by an amount or to a minimum**: let an `augment` entry add a capacity or raise a link to a stated
+  minimum. An amount for a whole corridor first needs a rule that divides it among the corridor's links.
 - **Publishing trigger instructions**: document package publication from a published GitHub release and the manual Test
   PyPI path, matching `.github/workflows/publish.yml`; defer to the next release-instruction update.

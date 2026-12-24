@@ -7,6 +7,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- `augment` multiplies the capacity of chosen links between `sizing` and
+  `wiring`. The step's record lists each raised link with its capacity before
+  and after.
+
+### Changed
+
+- `ports` names a link without `via` and says to write one.
+
 ## [0.10.1] - 2026-12-23
 
 ### Added

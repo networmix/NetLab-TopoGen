@@ -392,8 +392,19 @@ def test_rejects_bad_port_layout_parameters(settings, message):
 def test_requires_a_carrier_and_does_not_partition_an_untagged_local_carrier():
     start = _pair()
     del start["network"]["links"]["dp"]["via"]
-    with pytest.raises(ValueError, match="require one bare carrier"):
+    message = (
+        "link 'dp' has no route: write `via` with the cable or corridor it runs over"
+    )
+    with pytest.raises(ValueError) as error:
         _step(start)
+    assert str(error.value) == message
+    # The author wrote the link, not the wires that hold its capacity.
+    wire = start["network"]["links"].pop("dp")
+    start["network"]["links"]["dp"] = {"ends": wire["ends"], "links": {"w01": wire}}
+    with pytest.raises(ValueError) as error:
+        _step(start)
+    assert str(error.value) == message
+    start["network"]["links"]["dp"] = wire
     start["network"]["links"]["dp"]["via"] = "/M/dp"
     del start["physical"]["M"]["physical"]["dp"]["attrs.kind"]
     with pytest.raises(ValueError, match="must be a metro cable"):

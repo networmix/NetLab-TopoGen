@@ -3,7 +3,8 @@
 Use the [runner and custom steps](#model-recipes) to turn
 [geography](geography.md#read-a-geography-file) into a model for analysis.
 [Generate and connect sites](#generate-sites),
-[add demands and size links](#generate-or-replay-traffic), or
+[add demands and size links](#generate-or-replay-traffic),
+[raise the capacity of chosen links](#raise-the-capacity-of-chosen-links), or
 [wire and equip sites](#wire-a-sized-site-network).
 
 ## Add model declarations
@@ -391,6 +392,93 @@ sized, _ = run(
 assert model_document(sized)["network"]["links"]["ab"]["capacity"] == 6400
 ```
 
+## Raise the capacity of chosen links
+
+Use `augment` after `sizing` and before `wiring` to make a corridor wider than
+the budget that `sizing` computed. Each entry of `links` selects links with
+`match`, as a model rule does, and multiplies the capacity of each selected
+link by `factor`, a number above 1. The links keep their ends, metric and
+carrier. The later steps add the wires, optics and ports for the new capacity.
+An empty list changes nothing, so a study can switch the change on by variant.
+
+```python
+from netlab_model import build_model, model_document
+from netlab_topogen import augment, run
+
+sized = build_model({
+    "physical": {
+        "A": {"attrs.kind": "metro"},
+        "B": {"attrs.kind": "metro"},
+        "road": {"ends": ["A", "B"], "length": 30},
+    },
+    "network": {
+        "nodes": {
+            "A": {"location": "A", "attrs.role": "pop"},
+            "B": {"location": "B", "attrs.role": "pop"},
+        },
+        "links": {
+            "ab": {
+                "ends": ["A", "B"],
+                "capacity": 6400,
+                "metric": 30,
+                "via": "road",
+                "attrs.kind": "inter_metro_corridor",
+            }
+        },
+    },
+})
+wider, record = run(
+    [{"augment": {"links": [{"match": {"ends": ["A", "B"]}, "factor": 2}]}}],
+    steps={"augment": augment},
+    start=sized,
+)
+assert model_document(wider)["network"]["links"]["ab"]["capacity"] == 12800
+assert record[0]["augmented_links"] == {"ab": {"before": 6400, "after": 12800}}
+```
+
+The step's record lists every raised link in `augmented_links`, with its
+capacity `before` and `after`. Read it to see what a selection reached: two
+cities can have links over several routes. Add `via` to `match` to choose one
+route.
+
+The factor applies to the capacity in the model that the step receives. A
+recipe that runs again starts from the sized budget. The step refuses
+
+- an entry that selects no link
+- a factor of 1 or less
+- a result that is not a whole number of model units
+- a link that an earlier entry or an earlier `augment` step of the recipe raised
+- a link with zero capacity, or with a capacity that a rule supplies
+- a counted link, a link declared inside a node, or a link that is already wired
+
+Only the selected links change. `sizing` does not run again, so the links
+inside a city keep their capacity. Select them in an entry of their own if they
+must grow too.
+
+To put another link on the same route, use `add` after `sizing` and repeat the
+metric, carrier and kind of the first link.
+
+```python
+from netlab_topogen import add
+
+parallel, _ = run(
+    [{"add": {"network": {"links": {"ab-2": {
+        "ends": ["A", "B"],
+        "capacity": 6400,
+        "metric": 30,
+        "via": "road",
+        "attrs.kind": "inter_metro_corridor",
+    }}}}}],
+    steps={"add": add},
+    start=sized,
+)
+```
+
+If you add it before `sizing`, the two links share the traffic, and each gets a
+smaller budget. A link without `via` has no route, so no cut of a road takes it
+down. The `ports` step refuses such a link. Without that step the model accepts
+it.
+
 ## Wire a sized site network
 
 Run `wiring` on a model with plain site links and site-link budgets,
@@ -535,7 +623,7 @@ assert cost.power == 32
 
 Run `ports` after `equipment`, or use it with `start=` on an equipped
 model. An isolated zero-capacity wire keeps its carrier and receives no
-ports. When the step rewrites a carrier, the wire's single `via` must be
+ports. A wire with capacity needs a `via`. When the step rewrites a carrier, the wire's single `via` must be
 written on a link under `network.links` or supplied by a top-level link
 rule, not inside a node or blueprint. The device's location must be the
 carrier's endpoint or a place inside it. If the carrier ends in a finer

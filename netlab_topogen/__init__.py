@@ -1,5 +1,6 @@
 """Generate network models with a recipe of steps."""
 
+from ._augment import augment as augment
 from ._census import geography_from_census as geography_from_census
 from ._equipment import equipment as equipment
 from ._geography import geography as geography
@@ -19,6 +20,7 @@ __all__ = [
     "RecipePosition",
     "Step",
     "add",
+    "augment",
     "equipment",
     "geography",
     "geography_from_census",
