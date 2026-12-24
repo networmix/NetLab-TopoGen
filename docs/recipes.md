@@ -44,6 +44,9 @@ nothing can return its input. Declare the model parameter positional-only
 Non-file parameters use plain JSON values. A finite `numpy.float64` is passed
 as a Python `float`. Convert `numpy.int64` to Python `int` before passing it.
 
+`builtin_steps()` returns a new dictionary of all built-in steps. Add your own
+definitions to that dictionary to use both sets in one recipe.
+
 ```python
 from netlab_model import build_model, model_document
 from netlab_topogen import Step, run
@@ -103,7 +106,7 @@ bytes and reports refusals under the original filename.
 The digest covers key order. Build every map in a fixed order, never by
 iterating over a set.
 
-`run` returns the final model and the record. Without `start=` the recipe
+`run` returns the final model and a list of `StepRecord` values. Without `start=` the recipe
 starts from an empty model. Pass a `Model` as `start=` to run a suffix of the
 recipe: the model a previous run returned, or one you built with
 `build_model` or read with `read_model` (which report refusals at their input
@@ -112,6 +115,14 @@ returned model. Each run leaves its input model intact. The record describes onl
 steps actually run. When continuing from a returned model or from its output
 saved with `write_model(model, compact=True)`, the first `input_digest` matches the previous run's
 last `output_digest`.
+
+Pass `prefix=` with the records that produced `start=` to keep the original
+step indices and return the combined record. Pass an `Origins(start_model)`
+tracker to the first run and its `copy()` to each continuation to retain the
+locations of declarations from earlier steps. A `checkpoint(model, record)`
+callback sees the current model and the live record after each new step,
+before the final failure pools are added. Copy the record entries and the
+tracker in the callback to save a checkpoint for a later continuation.
 
 The final step's record entry includes `failure_pools`. TopoGen calls
 NetLab-Model's `failure_pool` on the finished model without adding failure

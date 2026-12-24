@@ -9,6 +9,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- `builtin_steps()` returns the built-in recipe registry. `run` accepts a
+  recorded prefix and a checkpoint callback. `StepRecord` and `Origins`
+  are public.
 - `augment` multiplies the capacity of chosen links between `sizing` and
   `wiring`. The step's record lists each raised link with its capacity before
   and after.

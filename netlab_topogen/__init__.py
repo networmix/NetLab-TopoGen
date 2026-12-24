@@ -1,5 +1,6 @@
 """Generate network models with a recipe of steps."""
 
+from ._add import Origins as Origins
 from ._augment import augment as augment
 from ._census import geography_from_census as geography_from_census
 from ._equipment import equipment as equipment
@@ -7,6 +8,7 @@ from ._geography import geography as geography
 from ._ports import ports as ports
 from ._recipe import RecipePosition as RecipePosition
 from ._recipe import Step as Step
+from ._recipe import StepRecord as StepRecord
 from ._recipe import add as add
 from ._recipe import run as run
 from ._site_links import site_links as site_links
@@ -16,11 +18,32 @@ from ._split import split_capacity as split_capacity
 from ._traffic import traffic as traffic
 from ._wiring import wiring as wiring
 
+
+def builtin_steps() -> dict[str, Step]:
+    """Return a fresh registry of the built-in recipe steps."""
+    return {
+        "add": add,
+        "geography": geography,
+        "geography_from_census": geography_from_census,
+        "sites": sites,
+        "site_links": site_links,
+        "traffic": traffic,
+        "sizing": sizing,
+        "augment": augment,
+        "ports": ports,
+        "wiring": wiring,
+        "equipment": equipment,
+    }
+
+
 __all__ = [
+    "Origins",
     "RecipePosition",
     "Step",
+    "StepRecord",
     "add",
     "augment",
+    "builtin_steps",
     "equipment",
     "geography",
     "geography_from_census",

@@ -138,8 +138,7 @@ def test_checks_at_insertion_and_file_location(tmp_path):
 
 
 def test_resumed_recipe_keeps_the_file_of_the_first_declaration(tmp_path):
-    from netlab_topogen._add import Origins
-    from netlab_topogen._recipe import _run_steps
+    from netlab_topogen import Origins
 
     path = tmp_path / "first.yaml"
     path.write_text("physical:\n  a: {}")
@@ -147,9 +146,9 @@ def test_resumed_recipe_keeps_the_file_of_the_first_declaration(tmp_path):
     origins = Origins(start)
     steps = {"add": add}
     prefix = [{"add": {"file": path}}]
-    model, trace = _run_steps(prefix, steps=steps, start=start, origins=origins)
+    model, trace = run(prefix, steps=steps, start=start, origins=origins)
     with pytest.raises(Refused) as exc:
-        _run_steps(
+        run(
             [{"add": {"physical": {"a": {}}}}],
             steps=steps,
             start=model,

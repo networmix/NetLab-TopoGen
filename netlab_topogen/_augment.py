@@ -16,7 +16,7 @@ from netlab_model import (
 )
 
 from ._numeric import decimal
-from ._recipe import Capacity, CapacityChange, Step, _StepAnswer, _StepRecord
+from ._recipe import Capacity, CapacityChange, Step, StepRecord, _StepAnswer
 
 
 def _factor(value: object, label: str) -> Fraction:
@@ -112,7 +112,7 @@ def _capacities(model: Model) -> dict[str, Capacity]:
 
 class _AugmentStep(Step):
     def _answer(
-        self, before: Model, after: Model, record: Sequence[_StepRecord]
+        self, before: Model, after: Model, record: Sequence[StepRecord]
     ) -> _StepAnswer:
         old = {} if after is before else _capacities(before)
         new = {} if after is before else _capacities(after)

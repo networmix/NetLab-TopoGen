@@ -167,10 +167,13 @@ def test_public_recipe_exports_after_cli_and_geography_imports():
     scope = {}
     exec("from netlab_topogen import *", scope)
     assert set(scope) - {"__builtins__"} == {
+        "Origins",
         "RecipePosition",
         "Step",
+        "StepRecord",
         "add",
         "augment",
+        "builtin_steps",
         "equipment",
         "geography",
         "geography_from_census",
@@ -185,6 +188,13 @@ def test_public_recipe_exports_after_cli_and_geography_imports():
     }
     for name in ("config", "integrated_graph", "log_config", "numeric", "roles"):
         assert find_spec(f"{netlab_topogen.__name__}.{name}") is None
+    builtin_steps = scope["builtin_steps"]
+    builtins = builtin_steps()
+    assert builtins == {
+        name: value for name, value in scope.items() if isinstance(value, Step)
+    }
+    builtins.clear()
+    assert builtin_steps()["add"] is scope["add"]
 
 
 def test_fork_steps_return_full_models_and_ordered_record():
@@ -964,7 +974,7 @@ def test_recipe_releases_a_start_model_that_a_step_replaced():
         counts.append(sys.getrefcount(initial[0]))
         return model
 
-    recipe_module._run_steps(
+    run(
         [{"change": {}}, {"observe": {}}],
         start=build_model({"physical": {"b": {}}}),
         steps={

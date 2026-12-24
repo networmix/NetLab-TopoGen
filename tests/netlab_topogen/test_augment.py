@@ -15,7 +15,6 @@ from netlab_topogen import (
     sizing,
     wiring,
 )
-from netlab_topogen._recipe import _run_steps
 
 ROOT = Path(__file__).resolve().parents[2]
 STEPS = {
@@ -123,12 +122,10 @@ def test_each_run_starts_from_the_sized_capacity():
     first, whole = _run(recipe)
     sized, prefix = _run(recipe[:1])
     for _ in range(2):
-        resumed, record = _run_steps(
-            recipe[1:], steps=STEPS, start=sized, prefix=prefix
-        )
+        resumed, record = run(recipe[1:], steps=STEPS, start=sized, prefix=prefix)
         assert _capacities(resumed) == _capacities(first)
-        assert record[1]["output_digest"] == whole[1]["output_digest"]
-        assert record[1]["augmented_links"] == whole[1]["augmented_links"]
+        assert record == whole
+        assert "failure_pools" in prefix[0]
 
 
 def test_an_empty_list_changes_nothing():

@@ -67,7 +67,7 @@ class Step:
         return self.files
 
     def _answer(
-        self, before: Model, after: Model, record: Sequence[_StepRecord]
+        self, before: Model, after: Model, record: Sequence[StepRecord]
     ) -> _StepAnswer:
         """What the step adds to its record, given the entries before it."""
         return {}
@@ -102,7 +102,9 @@ class _StepAnswer(TypedDict):
     augmented_links: NotRequired[dict[str, CapacityChange]]
 
 
-class _StepRecord(_StepAnswer):
+class StepRecord(_StepAnswer):
+    """A recipe step's parameters, digests and recorded results."""
+
     name: str
     parameters: _Document
     input_digest: str
@@ -231,27 +233,25 @@ def run(
     *,
     steps: Mapping[str, Step],
     start: Model | None = None,
-) -> tuple[Model, list[_StepRecord]]:
+    prefix: Sequence[StepRecord] = (),
+    origins: Origins | None = None,
+    checkpoint: Callable[[Model, list[StepRecord]], None] | None = None,
+) -> tuple[Model, list[StepRecord]]:
     """Return the final model and its step records, the last with final failure pools.
 
     Each step receives the previous step's model, starting from ``start`` (an empty
     model when omitted). A step may write only the sections it declares: the written
     documents before and after the step differ nowhere else.
+    To continue a recipe, pass its remaining entries, the matching model as
+    ``start`` and its preceding records as ``prefix``. Pass the same
+    ``origins`` tracker (or a copy) to preserve earlier declaration locations.
+    ``checkpoint`` observes the model and the current record after each new step.
+    Copy the record to retain it and copy the tracker before running another branch.
     """
-    return _run_steps(recipe, steps=steps, start=start)
-
-
-def _run_steps(
-    recipe: Iterable[Mapping[str, _Parameters]],
-    *,
-    steps: Mapping[str, Step],
-    start: Model | None,
-    prefix: Sequence[_StepRecord] = (),
-    origins: Origins | None = None,
-    checkpoint: Callable[[Model, list[_StepRecord]], None] | None = None,
-) -> tuple[Model, list[_StepRecord]]:
     if isinstance(recipe, (Mapping, Set, str, bytes)):
         raise ValueError("recipe must be an ordered iterable of step entries")
+    if prefix and start is None:
+        raise ValueError("prefix requires its matching start model")
     model = _start(start)
     if origins is None and any(isinstance(s, _AddStep) for s in steps.values()):
         origins = Origins(model)
@@ -260,6 +260,8 @@ def _run_steps(
     with build_session():
         document: _Document | None = None
         record = [step.copy() for step in prefix]
+        if record:
+            record[-1].pop("failure_pools", None)
         document_digest = record[-1]["output_digest"] if record else None
         for index, entry in enumerate(recipe, len(record)):
             if document_digest is None:
