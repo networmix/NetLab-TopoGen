@@ -63,12 +63,14 @@ written declarations of the new model with those of the previous one and
 refuses a change outside `writes`. This check catches accidental edits. It is
 no protection against hostile code, because steps are trusted Python.
 
-Parameters must be plain JSON values. A finite `numpy.float64` is accepted and
-passed on as a Python `float`, but a `numpy.int64` must be converted to `int`
-first. If a parameter is the path of an input file, name it in the step
-definition, for example `files=("file",)`. The function then receives the
-bytes of the file in place of the path. The built-in steps that read a model
-file parse the same bytes and report errors under the original file name.
+Parameters must be plain JSON values, except for the paths of input files. A
+finite `numpy.float64` is accepted and passed on as a Python `float`, but a
+`numpy.int64` must be converted to `int` first. If a parameter is the path of
+an input file, name it in the step definition, for example `files=("file",)`.
+A recipe then gives the path as a string or a `pathlib.Path`, and the function
+receives the bytes of the file in its place. The built-in steps that read a
+model file parse the same bytes and report errors under the original file
+name.
 
 `run` checks the form of the whole recipe before it calls the first step: each
 entry must map the name of one defined step to a map of parameters.
@@ -341,11 +343,13 @@ assert model_document(restored)["demands"] == demands
 ### Shape the matrix
 
 `matrix` names the demand set and defaults to `default`. The set holds the
-demands `pair-1`, `pair-2` and so on, one for each direction and priority.
-With `pair_sets: true`, each `pair-N` is itself a set with all the traffic of
-one pair of DCs, in demands such as `there-p0` and `back-p0`. A rule on these
-sets treats a pair as a whole. The following one draws a single growth factor
-for each pair:
+demands `pair-1`, `pair-2` and so on, one for each direction and priority that
+has a positive rate. A priority with a zero share and a pair whose rate is
+rounded to zero get no demand, and a matrix without any demand is left out of
+the model. With `pair_sets: true`, each `pair-N` is itself a set with all the
+traffic of one pair of DCs, in demands such as `there-p0` and `back-p0`. A
+rule on these sets treats a pair as a whole. The following one draws a single
+growth factor for each pair:
 
 ```yaml
 rules:
@@ -557,12 +561,11 @@ inside a city keep their capacity unless an entry selects them as well. The
 factor applies to the capacity in the model that the step receives, and a
 recipe that runs again starts again from the sized budget.
 
-The step refuses
+The step fails if an entry selects no link, if its factor is 1 or less, or if
+a new capacity is not a whole number of model units. It also fails if an entry
+selects a link that it cannot raise:
 
-- an entry that selects no link
-- a factor of 1 or less
-- a result that is not a whole number of model units
-- a link that an earlier entry or an earlier `augment` step of the recipe
+- a link that an earlier entry or an earlier `augment` step of the recipe has
   raised
 - a link with zero capacity, or with a capacity that a rule supplies
 - a counted link, a link declared inside a node, or a link that is already
@@ -587,10 +590,11 @@ parallel, _ = run(
 )
 ```
 
-If you add it before `sizing`, the two links share the traffic and each gets a
-smaller budget. Write its `via` in any case. The model accepts a link without
-one, but no cut of a road takes such a link down, and the `ports` step refuses
-it.
+If you add it before `sizing`, the two links share the traffic. That does not
+always make their budgets smaller, because `sizing` rounds each one up and by
+default keeps at least the capacity that the link had. Write the `via` of the
+second link in any case. The model accepts a link without one, but no cut of a
+road takes such a link down, and the `ports` step refuses it.
 
 ## Wire a sized site network
 
