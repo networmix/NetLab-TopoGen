@@ -1,7 +1,8 @@
 # Compare routes that share a duct
 
-DC1 sends 80 Gb/s to DC2 through two points of presence. Each link has
-capacity 100 Gb/s and metric 1.
+DC1 sends 80 Gb/s to DC2 through two points of presence. Each link has a
+capacity of 100 Gb/s and metric 1. The two fibres that leave DC1 share a duct,
+and this page compares three designs by what a cut of that duct disables.
 
 ```text
           PoP1
@@ -11,15 +12,16 @@ capacity 100 Gb/s and metric 1.
           PoP2
 ```
 
-With equal-cost multipath forwarding (ECMP) and traffic that splits evenly,
-each path carries 40 Gb/s. If only link `a` fails, the path through PoP2 can
-carry all 80 Gb/s once routing converges. But `a` and `b` share the first 3 km
-out of DC1. Cutting that duct removes both paths.
+With equal-cost multipath forwarding (ECMP) and an even split, each path carries
+40 Gb/s. If only link `a` fails, the path through PoP2 can carry all 80 Gb/s
+once routing has converged. Links `a` and `b`, however, share the first 3 km out
+of DC1, and a cut there removes both paths at once.
 
 ## Describe the physical routes
 
-Save this as `diamond.yaml`. The two outgoing links' `via` routes both
-list `duct` in their `segments`. `bypass` is a separate route to PoP2.
+Save this model as `diamond.yaml`. Links `a` and `b` run over the routes
+`to-north` and `to-south`, which both have `duct` among their `segments`. The
+carrier `bypass` is a separate route from DC1 to PoP2 that no link uses yet.
 
 ```yaml
 physical:
@@ -57,19 +59,19 @@ questions:
   fit: {type: placement, demands: sync, failures: excavation, max_loss: 0}
 ```
 
-Here the four links and their equal metrics are specified directly. The
-built-in `site_links` step in the [first recipe](../README.md#build-your-first-network)
-derives metrics from physical lengths.
+The links and their equal metrics are written by hand here. The built-in
+`site_links` step, used in the
+[first recipe](../README.md#build-your-first-network), would derive the metrics
+from the physical lengths.
 
 ## Generate and inspect the variants
 
-Save this as `compare.py` and run `python compare.py` in the same directory.
-A [custom recipe step](recipes.md#model-recipes) sets the capacity and the
-carrier of link `b`. NetLab-Model resolves the excavation into the set of
-failed links for each generated model.
-
-After generating the variants, the script keeps its `separated` model and
-asks about a larger offer under the same duct cut.
+Save this script as `compare.py` in the same directory and run
+`python compare.py`. Its [custom step](recipes.md#model-recipes) `redesign` sets
+the capacity of all links and the carrier of link `b`. For each design the script
+writes the model to a file and asks NetLab-Model which links the excavation
+disables. It then takes the `separated` design and changes the scale of its
+question, which is the subject of the last section.
 
 ```python
 from pathlib import Path
@@ -130,6 +132,8 @@ for scale in (1, 1.5, 1):
     print(f"fit at scale {scale:g}: {offer} Gb/s offered")
 ```
 
+The script prints:
+
 ```text
 shared: 100 Gb/s per link, duct cut disables a, b
 upgraded: 200 Gb/s per link, duct cut disables a, b
@@ -139,22 +143,25 @@ fit at scale 1.5: 120 Gb/s offered
 fit at scale 1: 80 Gb/s offered
 ```
 
-From those failed links, steady-state delivery after the excavation is
-0 Gb/s in `shared.yaml` and `upgraded.yaml`. In `separated.yaml`, links
-`b` and `d` survive and can carry the full 80 Gb/s after convergence.
+More capacity does not help against the cut: in `shared.yaml` and
+`upgraded.yaml` both paths are gone and nothing is delivered. In
+`separated.yaml`, links `b` and `d` survive and can carry the full 80 Gb/s once
+routing has converged.
 
 ## Revisit the question on the separated design
 
-The 120 Gb/s offer tests the single 100 Gb/s path left after the duct cut.
-Each question run starts from the same validated `separated` model in this
-process. The step changes only the question's scale. `ask` prepares the
-offer and the failure cases. The script reads the offer in whole Gb/s.
-To compute delivered traffic for an offer, pass that iteration's
+The last loop of the script asks the question at two scales, always starting
+from the same `separated` model, so the design is not generated again. At scale
+1.5 the offer of 120 Gb/s is more than the 100 Gb/s path that the duct cut
+leaves.
+
+The script stops at the prepared question: `ask` gives the offered traffic and
+the failure cases, but not what is delivered. To calculate that, pass the
 `changed` model to
 [NetLab](https://github.com/networmix/NetLab/blob/v0.12.0/README.md).
 
-Each call to `run` returns its own record of the steps it ran.
-`base.sources` identifies the original file and records its bytes. Models
-built from the steps' mappings have locations in those mappings. If you
-change the source file, design parameters or design step, prepare the
-variant again before asking about that design.
+Each call to `run` returns a record of its own steps only. The original file and
+its bytes are kept in `base.sources`, whereas errors about a generated model point
+into the maps that the step returned. After a change to the source file, to a
+design parameter or to the design step, generate the design again before you ask
+about it.
