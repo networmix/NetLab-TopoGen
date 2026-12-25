@@ -8,8 +8,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [0.11.0] - YYYY-MM-DD
 
 A recipe can raise the capacity of chosen links and give all traffic between two
-data centres one uncertain growth. Misspelt names in equipment maps, which 0.10.1
-ignored, are now refused. NetLab-TopoGen 0.11.0 needs NetLab-Model 0.5.0.
+data centres one uncertain growth factor. Misspelt names in equipment maps, which
+0.10.1 ignored, are now refused. NetLab-TopoGen 0.11.0 needs NetLab-Model 0.5.0.
 
 ### Changed
 
@@ -18,14 +18,15 @@ ignored, are now refused. NetLab-TopoGen 0.11.0 needs NetLab-Model 0.5.0.
   refused. See the
   [changes of NetLab-Model](https://github.com/networmix/NetLab-Model/blob/v0.5.0/CHANGELOG.md).
 - **Names in equipment maps**: **BREAKING** `equipment` and `ports` refuse a name in
-  `platforms`, `optics` or `ports_per_card` that matches nothing in the project, and
-  give the name. Correct it or remove it. Projects with different names need maps of
-  their own. See [equip a wired network](docs/recipes.md#equip-a-wired-network).
+  `platforms`, `optics` or `ports_per_card` that matches nothing in the model. The
+  error gives the name, which you then correct or remove. If you used one map for
+  models with different roles or platforms, give each model a map of its own. See
+  [equip a wired network](docs/recipes.md#equip-a-wired-network).
 - **Recipes in Python**: `run` checks the form of every entry before it calls the
-  first step. Before, the steps ahead of a malformed entry or an unknown step had
-  already run. A recipe given as a generator is read to its end first.
-- **`ports`**: the refusal of a link without `via` names the link and says to write
-  one.
+  first step. In 0.10.1 the steps ahead of a malformed entry or an unknown step had
+  already run by then. A recipe given as a generator is read to its end first.
+- **`ports`**: the error for a link without `via` names the link and says what to
+  write.
 
 ### Added
 
@@ -38,10 +39,11 @@ ignored, are now refused. NetLab-TopoGen 0.11.0 needs NetLab-Model 0.5.0.
   all traffic of the pair. See
   [generate or replay traffic](docs/recipes.md#generate-or-replay-traffic).
 - **Health and campaigns**: `add` accepts the sections `health` and `campaigns`.
-- **Recipes in Python**: `builtin_steps()` gives the built-in steps, and `run` can
-  continue a recipe from its earlier records with `prefix` and save its progress with
-  `checkpoint`. `check_recipe` and `check_records` check a recipe or its records and
-  run nothing. See [model recipes](docs/recipes.md#model-recipes).
+- **Recipes in Python**: `builtin_steps()` returns the built-in steps. `run` can
+  continue a recipe from its earlier records with `prefix` and hand each
+  intermediate state to a `checkpoint` function. `check_recipe` and `check_records`
+  check a recipe or its records without running it. See
+  [model recipes](docs/recipes.md#model-recipes).
 
 ## [0.10.1] - 2026-12-23
 
