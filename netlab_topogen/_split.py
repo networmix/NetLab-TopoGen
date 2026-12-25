@@ -10,11 +10,12 @@ from operator import index
 def split_capacity(
     budget: int | float | Rational, wire_names: Iterable[str]
 ) -> dict[str, int]:
-    """Split one direction's budget exactly among distinct wire names.
+    """Divide the budget of one direction among wires in whole units.
 
-    Shares and output keys are ordered by Unicode code point (Python str sort).
-    Any remainder adds one unit to each of the first names in that order.
-    A float is read as its exact binary value.
+    Every wire gets the whole quotient, and the first names in Python's string
+    order get one unit more until the remainder is used up. The result has the
+    names in that order. A float counts at its exact binary value. An invalid
+    budget or name raises ``ValueError``.
     """
     if isinstance(budget, bool) or not isinstance(budget, (float, Rational)):
         raise ValueError(f"budget must be a number, not {type(budget).__name__}")

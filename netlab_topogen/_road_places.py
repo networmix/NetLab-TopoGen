@@ -33,7 +33,7 @@ def _along(start: np.ndarray, end: np.ndarray, share: np.ndarray) -> np.ndarray:
 def _stretches(
     lengths: Mapping[tuple[Point, Point], float], anchors: Collection[Point]
 ) -> list[tuple[list[Point], list[float]]]:
-    """Split the roads at the anchors. Each stretch has its points and their distance."""
+    """Split the roads at the anchors into stretches of points and their distances."""
     neighbors: dict[Point, list[tuple[Point, float]]] = {}
     for (u, v), length in sorted(lengths.items()):
         neighbors.setdefault(u, []).append((v, length))
@@ -67,11 +67,11 @@ def places_to_keep(
 ) -> set[Point]:
     """Choose the points whose coordinates a reader needs.
 
-    A reader puts every other point between the nearest kept points of its
-    road, at its share of the road length along the great circle. That place is
-    at most `tolerance_m` from the point. `lengths` has one entry for each road
-    edge, `exact` and `written` give (longitude, latitude) in degrees before and
-    after rounding. The result includes `known`, forks and road ends.
+    A reader places every other point on the great circle between the nearest
+    kept points of its road, at its share of the road length. That place is at
+    most `tolerance_m` from the point. `lengths` has one entry for each road
+    edge, and `exact` and `written` give (longitude, latitude) in degrees before
+    and after rounding. The result includes `known`, forks and road ends.
     """
     degree: dict[Point, int] = {}
     for edge in lengths:

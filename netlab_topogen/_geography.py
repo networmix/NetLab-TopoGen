@@ -58,7 +58,7 @@ def _units_per_kilometre(model: Model) -> int:
 
 
 def _declares_time(physical: object) -> bool:
-    # Inspect declarations so that a family with no rows retains its unit too.
+    # Read the declarations, because a counted record with count 0 has no rows.
     return isinstance(physical, dict) and any(
         not _TIME_FIELDS.isdisjoint(record) or _declares_time(record.get("physical"))
         for record in physical.values()

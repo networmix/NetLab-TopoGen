@@ -484,8 +484,8 @@ def _matrix(
 ) -> _Matrix:
     """Write a demand for each direction and priority.
 
-    With ``pair_sets`` those of one pair of DCs form a set. A rule on the sets then
-    reaches a pair as a whole: an uncertain scale draws one factor for its traffic.
+    With ``pair_sets`` the demands of one pair of DCs form a set, so that a rule on
+    the sets, such as one with an uncertain scale, applies to the pair as a whole.
     """
     matrix = {}
     pairs: dict[_Pair, dict[str, object]] = {}

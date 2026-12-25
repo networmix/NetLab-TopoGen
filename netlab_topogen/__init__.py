@@ -22,7 +22,7 @@ from ._wiring import wiring as wiring
 
 
 def builtin_steps() -> dict[str, Step]:
-    """Return a fresh registry of the built-in recipe steps."""
+    """Return a new dictionary of the built-in recipe steps by name."""
     return {
         "add": add,
         "geography": geography,

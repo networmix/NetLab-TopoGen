@@ -65,14 +65,18 @@ def _tables(document: Mapping):
 
 
 class Origins:
-    """Track where a named record first appeared, even across model rewrites."""
+    """Remembers where each named record was first declared.
+
+    ``run`` uses it to point a refusal of an ``add`` step to the original
+    declaration, also when later steps have rewritten the model since.
+    """
 
     def __init__(self, start: Model):
         self.start = start.sources[0]
         self.places: dict[tuple, Place] = {}
 
     def copy(self) -> "Origins":
-        """Share immutable locations but keep subsequent declarations branch-local."""
+        """Return a tracker with the same locations that records new ones separately."""
         other = copy(self)
         other.places = self.places.copy()
         return other

@@ -1,4 +1,4 @@
-"""Measure the failure law's pools on a finished model."""
+"""Count the elements of a finished model from which failure studies draw."""
 
 from fractions import Fraction
 from typing import TypedDict
@@ -28,7 +28,7 @@ class FailurePools(TypedDict):
 
 
 def failure_pools(model: Model) -> FailurePools:
-    """Measure failure-set membership on the built model."""
+    """Count the members of each pool and add up the length of the segments."""
     pools = {
         name: failure_pool(model, selection, allow_empty=True).rows
         for name, selection in _SELECTORS.items()

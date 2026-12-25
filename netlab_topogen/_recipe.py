@@ -36,7 +36,7 @@ _MISSING = object()
 
 @dataclass(frozen=True, slots=True)
 class RecipePosition:
-    """Zero-based recipe entry and its step name, when the entry supplies one."""
+    """The zero-based index of a recipe entry and its step name, or None without one."""
 
     index: int
     name: str | None
@@ -44,12 +44,16 @@ class RecipePosition:
 
 @dataclass(frozen=True, slots=True)
 class Step:
-    """A function from a model to a model, its required and writable sections, and its file parameters.
+    """A recipe step: a function and what it may read and write.
 
-    The function takes the model positionally and the entry's parameters by
-    keyword. A custom Step receives the bytes of each declared input file.
-    Built-in steps that read a NetLab-Model file receive the parsed model.
-    Return the validated model or return the input unchanged.
+    The function receives the model as its first positional argument and the
+    parameters of the recipe entry as keyword arguments. It returns a validated
+    model, which can be its input unchanged.
+
+    ``reads`` names the sections that the model must contain, and ``writes`` those
+    that the function may add, replace or remove, such as ``network.nodes``.
+    ``files`` names the parameters that are paths of input files. The function
+    receives the bytes of such a file in place of its path.
     """
 
     function: Callable[..., Model]
@@ -105,7 +109,7 @@ class _StepAnswer(TypedDict):
 
 
 class StepRecord(_StepAnswer):
-    """A recipe step's parameters, digests and recorded results."""
+    """What ``run`` records about one step: its parameters, digests and results."""
 
     name: str
     parameters: _Document
@@ -277,8 +281,9 @@ def _entries(
 def check_recipe(recipe: Iterable[object], steps: Mapping[str, Step]) -> None:
     """Check that each entry maps the name of one of *steps* to its parameters.
 
-    ``run`` checks this before it calls the first step. The parameters are for
-    each step to check. The ``ValueError`` has the ``recipe_position``.
+    ``run`` makes the same check before it calls the first step. The parameters
+    themselves are checked only by the step when it runs. A malformed entry raises
+    a ``ValueError`` whose ``recipe_position`` is the ``RecipePosition`` of the entry.
     """
     _entries(recipe, steps)
 
@@ -288,8 +293,9 @@ def check_records(
 ) -> None:
     """Check the fields of step records and that each continues the one before.
 
-    With *model_digest*, the last record must end with that model. ``run`` checks
-    its ``prefix`` so. The ``ValueError`` names the record.
+    With *model_digest*, the last record must also end with the model of that
+    digest. ``run`` checks its ``prefix`` in this way against the start model. A
+    ``ValueError`` names the record that fails.
     """
     if not isinstance(records, Sequence) or not records:
         raise ValueError("expected a nonempty list of step records")
@@ -333,18 +339,22 @@ def run(
     origins: Origins | None = None,
     checkpoint: Callable[[Model, list[StepRecord]], None] | None = None,
 ) -> tuple[Model, list[StepRecord]]:
-    """Return the final model and its step records, the last with final failure pools.
+    """Run the steps of a recipe and return the final model and the step records.
 
-    Each step receives the previous step's model, starting from ``start`` (an empty
-    model when omitted). A step may write only the sections it declares: the written
-    documents before and after the step differ nowhere else.
-    The form of every entry is checked before the first step, as by ``check_recipe``.
-    To continue a recipe, pass its remaining entries, the matching model as
-    ``start`` and its preceding records as ``prefix``. The records must follow
-    each other and end with the written model, as by ``check_records``. Pass the same
-    ``origins`` tracker (or a copy) to preserve earlier declaration locations.
-    ``checkpoint`` observes the model and the current record after each new step.
-    Copy the record entries to retain them and copy the tracker before running another branch.
+    Each step receives the model of the previous one. The first receives ``start``,
+    or an empty model without it. ``run`` checks the form of all entries before it
+    calls the first step, as ``check_recipe`` does, and refuses a step that changes
+    a section outside its ``writes``. The last record also has the failure pools of
+    the final model.
+
+    To continue an earlier run, pass the remaining entries, the model it returned as
+    ``start`` and its records as ``prefix``. The records must form a chain that ends
+    at that model, as ``check_records`` checks. To keep the locations of earlier
+    declarations in refusals, also pass the ``origins`` tracker of that run, or a copy
+    of it if several runs continue from the same point.
+
+    ``checkpoint`` is called with the model and the record after each new step. The
+    record is still extended afterwards, so copy its entries to keep them.
     """
     entries = _entries(recipe, steps, len(prefix))
     if prefix and start is None:
