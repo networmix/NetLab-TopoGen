@@ -43,9 +43,9 @@ if [[ "$mode" == setup ]]; then
         # Select an interpreter covered by CI.
         setup_python=${SUPERSET_PYTHON:-}
         if [[ -z "$setup_python" ]]; then
-            for candidate in python3.13 python3.12 python3.11 python3; do
+            for candidate in python3.14 python3.13 python3.12 python3.11 python3; do
                 if command -v "$candidate" >/dev/null 2>&1 &&
-                    "$candidate" -c 'import sys; sys.exit(not ((3, 11) <= sys.version_info[:2] <= (3, 13)))' 2>/dev/null; then
+                    "$candidate" -c 'import sys; sys.exit(not ((3, 11) <= sys.version_info[:2] <= (3, 14)))' 2>/dev/null; then
                     setup_python=$(command -v "$candidate")
                     break
                 fi
@@ -56,11 +56,11 @@ if [[ "$mode" == setup ]]; then
             setup_python=$(uv python find 3.13)
         fi
         if [[ -z "$setup_python" ]]; then
-            echo 'Install Python 3.11–3.13 (or uv), or set SUPERSET_PYTHON to its executable.' >&2
+            echo 'Install Python 3.11–3.14 (or uv), or set SUPERSET_PYTHON to its executable.' >&2
             exit 1
         fi
-        "$setup_python" -c 'import sys; sys.exit(not ((3, 11) <= sys.version_info[:2] <= (3, 13)))' || {
-            echo 'SUPERSET_PYTHON must select Python 3.11–3.13.' >&2
+        "$setup_python" -c 'import sys; sys.exit(not ((3, 11) <= sys.version_info[:2] <= (3, 14)))' || {
+            echo 'SUPERSET_PYTHON must select Python 3.11–3.14.' >&2
             exit 1
         }
         "$setup_python" -m venv venv

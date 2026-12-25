@@ -131,7 +131,7 @@ python -m pip install --force-reinstall --no-deps -r dev/requirements-ci.txt
 ```
 
 The script `.superset/workspace.sh` does the same work: `setup` creates the
-environment, with Python 3.11 to 3.13, and `check` runs the checks.
+environment, with Python 3.11 to 3.14, and `check` runs the checks.
 
 Two groups of tests are skipped unless you provide what they need. The tests
 that solve generated models need `ngraph>=0.30.0,<0.31`. The national Census
