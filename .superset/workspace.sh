@@ -18,7 +18,7 @@ fi
 unset PYTHONPATH PYTHONHOME
 
 if [[ "$mode" == setup ]]; then
-    # Superset supplies this path. The fallback also supports manual invocation.
+    # Without SUPERSET_ROOT_PATH, find the root checkout through Git.
     root=${SUPERSET_ROOT_PATH:-$(git rev-parse --path-format=absolute --git-common-dir)/..}
     root=$(cd "$root" && pwd -P)
     if [[ "$root" != "$(pwd -P)" ]]; then
