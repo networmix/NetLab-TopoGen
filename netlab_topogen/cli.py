@@ -40,13 +40,34 @@ def main() -> None:
     generate = commands.add_parser(
         "generate", help="Write model geography from three Census ZIP archives"
     )
-    generate.add_argument("--uac-polygons", required=True, type=Path)
-    generate.add_argument("--tiger-roads", required=True, type=Path)
-    generate.add_argument("--conus-boundary", required=True, type=Path)
+    generate.add_argument(
+        "--uac-polygons",
+        required=True,
+        type=Path,
+        help="Census ZIP archive of urban areas, for the cities",
+    )
+    generate.add_argument(
+        "--tiger-roads",
+        required=True,
+        type=Path,
+        help="Census ZIP archive of primary roads, for the corridors",
+    )
+    generate.add_argument(
+        "--conus-boundary",
+        required=True,
+        type=Path,
+        help="Census ZIP archive of state boundaries, to leave out cities beyond the contiguous states",
+    )
     generate.add_argument(
         "--settings", type=Path, help="YAML file with Census geography settings"
     )
-    generate.add_argument("-o", "--output", required=True, type=Path)
+    generate.add_argument(
+        "-o",
+        "--output",
+        required=True,
+        type=Path,
+        help="Geography file to write; an existing file is replaced",
+    )
     args = parser.parse_args()
 
     from netlab_model import write_model
