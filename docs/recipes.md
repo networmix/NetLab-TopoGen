@@ -2,8 +2,8 @@
 
 A recipe is an ordered list of steps that build a network model. This page
 first explains how recipes run and how to write steps of your own. The
-sections after that describe the built-in steps in the order in which a
-recipe normally uses them:
+sections after that describe the built-in steps in the order in which a recipe
+normally uses them:
 
 | Step | What it does |
 |---|---|
@@ -86,10 +86,11 @@ the same position in the traceback. When NetLab-Model refuses the result of a
 step, the refusal keeps the source locations that NetLab-Model reports.
 
 `run` executes the recipe inside a build session of NetLab-Model, which
-[reuses unchanged text and checks a sample of the builds](https://github.com/networmix/NetLab-Model/blob/v0.5.0/docs/results.md#group-the-builds-of-a-recipe).
+[reuses unchanged text and checks a sample of the
+builds](https://github.com/networmix/NetLab-Model/blob/v0.5.0/docs/results.md#group-the-builds-of-a-recipe).
 
-The runner leaves the bandwidth resolution of the model as it is. If you set
-a fixed `units.resolution`, choose one small enough for the smallest positive
+The runner leaves the bandwidth resolution of the model as it is. If you set a
+fixed `units.resolution`, choose one small enough for the smallest positive
 capacity that the solver will see, including what remains of a link after a
 circuit is cut.
 
@@ -106,10 +107,10 @@ SHA-256 with the prefix `sha256:`:
   of the file and does not depend on the path.
 
 The entry of an `augment` step also has
-[`augmented_links`](#raise-the-capacity-of-chosen-links), and the last entry of
-the record has `failure_pools`. These count the elements of the finished model
-from which failure studies usually draw. Counting them adds nothing to the
-model.
+[`augmented_links`](#raise-the-capacity-of-chosen-links), and the last entry
+of the record has `failure_pools`. These count the elements of the finished
+model from which failure studies usually draw. Counting them adds nothing to
+the model.
 
 | Key | What it measures |
 |---|---|
@@ -144,21 +145,23 @@ saved with `write_model(model, compact=True)`, and it is checked even when no
 steps remain to run. `check_records(records, model_digest=...)` makes the same
 checks on stored records.
 
-When NetLab-Model refuses the declarations of an [`add`](#add-model-declarations)
-step, the refusal can point to declarations of earlier steps. To keep their
-locations across runs, pass an `Origins(start_model)` tracker as `origins=` to
-the first run and its `copy()` to each continuation.
+When NetLab-Model refuses the declarations of an
+[`add`](#add-model-declarations) step, the refusal can point to declarations
+of earlier steps. To keep their locations across runs, pass an
+`Origins(start_model)` tracker as `origins=` to the first run and its `copy()`
+to each continuation.
 
-To save intermediate states, pass a function `checkpoint(model, record)`. `run`
-calls it after each new step, before it adds the final failure pools, with the
-current model and the record that it is still extending. Copy the entries of
-the record, and the tracker if you use one, to continue from that point later.
+To save intermediate states, pass a function `checkpoint(model, record)`.
+`run` calls it after each new step, before it adds the final failure pools,
+with the current model and the record that it is still extending. Copy the
+entries of the record, and the tracker if you use one, to continue from that
+point later.
 
 ## Add model declarations
 
 `add` inserts sections of a model into the current one, and the combined model
-is validated. Put it after the steps that create the records it refers to. Your
-own demands, for example, belong between site generation and sizing.
+is validated. Put it after the steps that create the records it refers to.
+Your own demands, for example, belong between site generation and sizing.
 
 ```python
 from netlab_model import build_model
@@ -172,9 +175,9 @@ model, trace = run(
 )
 ```
 
-To read the sections from a file, write `{"add": {"file": "demands.yaml"}}`. The
-file may refer to anything in the current model, and its digest goes into the
-record. One call takes either a file or inline sections, never both.
+To read the sections from a file, write `{"add": {"file": "demands.yaml"}}`.
+The file may refer to anything in the current model, and its digest goes into
+the record. One call takes either a file or inline sections, never both.
 
 Names must be new within their section, where `network.nodes` and
 `network.links` count as separate sections. Rules are appended in order. A
@@ -187,20 +190,21 @@ The `sites` step places a group of site nodes in each city of the map. A city
 is a named physical place tagged `attrs.kind: metro`, including one that no
 route reaches. Leave highway junctions untagged. A carrier does not become a
 city through this tag. A city may be nested under named places, as in
-`UK/London`, but no part of its address may be indexed and one city may not lie
-inside another.
+`UK/London`, but no part of its address may be indexed and one city may not
+lie inside another.
 
 `pops` is the number of points of presence (PoPs) in each city, which may be
 zero. `dc_at` lists the full addresses of the cities that get a data centre
-(DC), each once, and may be empty. The step refuses a map without cities and an
-address in `dc_at` that is not a city.
+(DC), each once, and may be empty. The step refuses a map without cities and
+an address in `dc_at` that is not a city.
 
 The step replaces `network.nodes` and adds a physical place for every site.
-Node groups follow the nesting of the city's place. A site has the same address
-as its physical place, uses that place as its `location`, and has an
+Node groups follow the nesting of the city's place. A site has the same
+address as its physical place, uses that place as its `location`, and has an
 `attrs.role` of `pop` or `dc`. Links are left to the next step.
 
-The input can be the result of `geography` or, as here, a model built directly:
+The input can be the result of `geography` or, as here, a model built
+directly:
 
 ```python
 from netlab_model import build_model, select
@@ -220,8 +224,8 @@ assert model.nodes.address(dcs.rows) == ["A/dc"]
 ## Connect sites
 
 Run `site_links` after `sites`. It creates links of three kinds and writes the
-kind to `attrs.kind`. For each kind you give a positive capacity in the model's
-rate unit, which applies in both directions:
+kind to `attrs.kind`. For each kind you give a positive capacity in the
+model's rate unit, which applies in both directions:
 
 - `intra_metro` links connect every pair of PoPs within a city.
 - `dc_to_pop` links connect each DC to every PoP in its city.
@@ -256,16 +260,17 @@ assert model.links.effective("metric").value.decode(range(len(model.links))) == 
 
 A link within a city runs over a physical cable of its own, tagged
 `attrs.kind: metro_cable`, between the places of the two sites. The lengths of
-these cables come from a simple picture of the city: its PoPs are evenly spaced
-in address order on a ring of radius `attrs.radius`, the DC that `sites` made
-stands at the first PoP, and each cable follows the shorter arc. The cable from
-the DC to the first PoP therefore has zero length. A city with more than one PoP
-needs a finite positive `attrs.radius`, in the model's length unit.
+these cables come from a simple picture of the city: its PoPs are evenly
+spaced in address order on a ring of radius `attrs.radius`, the DC that
+`sites` made stands at the first PoP, and each cable follows the shorter arc.
+The cable from the DC to the first PoP therefore has zero length. A city with
+more than one PoP needs a finite positive `attrs.radius`, in the model's
+length unit.
 
-A link between cities has its corridor as `via`, including the access fibres at
-the ends. The metric of every link is the length of its cable or corridor in
-kilometres, rounded up to a whole number and at least 1. The cable or corridor
-itself keeps the unrounded length.
+A link between cities has its corridor as `via`, including the access fibres
+at the ends. The metric of every link is the length of its cable or corridor
+in kilometres, rounded up to a whole number and at least 1. The cable or
+corridor itself keeps the unrounded length.
 
 Names of links and cables contain both endpoints, and the name of a link
 between cities also contains its corridor. Parallel links thus have different
@@ -274,23 +279,23 @@ names, and adding other sites does not change the existing ones.
 ## Generate or replay traffic
 
 The `traffic` step replaces `demands` with traffic between the data centres,
-which are the nodes with `attrs.role: dc`. It needs a model with `physical` and
-`network.nodes`. Forwarding policy belongs to the study, and the step does not
-set it.
+which are the nodes with `attrs.role: dc`. It needs a model with `physical`
+and `network.nodes`. Forwarding policy belongs to the study, and the step does
+not set it.
 
 `dc_power` maps the full address of every DC, and of no other node, to its
-power in watts. `rate_per_power` is the offered traffic per watt in the model's
-rate unit, so the matrix offers the total power times this number. `model`
-selects how that total is divided into demands:
+power in watts. `rate_per_power` is the offered traffic per watt in the
+model's rate unit, so the matrix offers the total power times this number.
+`model` selects how that total is divided into demands:
 
 - `uniform` gives every ordered pair of distinct DCs the same rate.
 - `gravity` gives a pair more traffic the more power its DCs have and the
   closer they are.
 - `hose` fits the outbound and the inbound total of each DC to its power times
   `rate_per_power`, starting from random weights, and then averages the two
-  directions of each pair. No solution exists if one DC needs more than all the
-  others combined or, with pairs within a city excluded, if one city needs more
-  than all the other cities combined. The step refuses such an input.
+  directions of each pair. No solution exists if one DC needs more than all
+  the others combined or, with pairs within a city excluded, if one city needs
+  more than all the other cities combined. The step refuses such an input.
 
 An integer `seed` is required and makes the random draws repeatable. Draws are
 assigned to the DCs in the order of their addresses in the model, whatever the
@@ -336,11 +341,11 @@ assert model_document(restored)["demands"] == demands
 ### Shape the matrix
 
 `matrix` names the demand set and defaults to `default`. The set holds the
-demands `pair-1`, `pair-2` and so on, one for each direction and priority. With
-`pair_sets: true`, each `pair-N` is itself a set with all the traffic of one
-pair of DCs, in demands such as `there-p0` and `back-p0`. A rule on these sets
-treats a pair as a whole. The following one draws a single growth factor for
-each pair:
+demands `pair-1`, `pair-2` and so on, one for each direction and priority.
+With `pair_sets: true`, each `pair-N` is itself a set with all the traffic of
+one pair of DCs, in demands such as `there-p0` and `back-p0`. A rule on these
+sets treats a pair as a whole. The following one draws a single growth factor
+for each pair:
 
 ```yaml
 rules:
@@ -371,12 +376,12 @@ With `samples` above 1, `hose` generates that many matrices from separate
 draws, named `<matrix>_1`, `<matrix>_2` and so on.
 
 A positive `rounding` rounds the rates of `gravity` and `hose` to that
-increment, in the model's rate unit. For each priority the generator rounds the
-combined rate of each pair by `rounding_policy` (`nearest`, the default, `ceil`
-or `floor`). If the rounded rates add up to less than the offered traffic, it
-rounds the shortfall to a whole number of increments and gives one each to the
-pairs that lost the most. It never removes an excess. The two directions then
-share the rate of the pair equally.
+increment, in the model's rate unit. For each priority the generator rounds
+the combined rate of each pair by `rounding_policy` (`nearest`, the default,
+`ceil` or `floor`). If the rounded rates add up to less than the offered
+traffic, it rounds the shortfall to a whole number of increments and gives one
+each to the pairs that lost the most. It never removes an excess. The two
+directions then share the rate of the pair equally.
 
 ### Distances
 
@@ -403,22 +408,22 @@ numbers only when they are written.
 
 ### Replay a saved matrix
 
-To keep a matrix, save the generated model with `write_model`. A `traffic` entry
-whose only parameter is `file` copies the `demands` of that file into the
-current model. The endpoints must exist there under the same addresses, and the
-rate units must agree (`Gb/s` where none is written). If the saved demands carry
-`attrs.euclidean_distance`, the length units must agree too (`km` where none is
-written). The file must state its demands literally: the step refuses variable
-references, blueprints and `expand`. Rules of the receiving model apply to the
-copied demands.
+To keep a matrix, save the generated model with `write_model`. A `traffic`
+entry whose only parameter is `file` copies the `demands` of that file into
+the current model. The endpoints must exist there under the same addresses,
+and the rate units must agree (`Gb/s` where none is written). If the saved
+demands carry `attrs.euclidean_distance`, the length units must agree too
+(`km` where none is written). The file must state its demands literally: the
+step refuses variable references, blueprints and `expand`. Rules of the
+receiving model apply to the copied demands.
 
 ## Size site links from traffic
 
 Run `sizing` after `site_links` and `traffic`, and before wiring or any other
-use of site blueprints. It reads the demand set named by `matrix` (`default` if
-omitted) and sets the capacity of the three kinds of links that `site_links`
-makes. The result is a budget for each pair of sites, which you can reuse with
-different designs of the sites.
+use of site blueprints. It reads the demand set named by `matrix` (`default`
+if omitted) and sets the capacity of the three kinds of links that
+`site_links` makes. The result is a budget for each pair of sites, which you
+can reuse with different designs of the sites.
 
 ```python
 from netlab_model import build_model, model_document
@@ -465,36 +470,37 @@ ignores the forwarding policies of the solver and the path exclusions of
 demands. The capacities then follow in this order:
 
 1. An `inter_metro_corridor` link gets the larger of its two directed loads
-   times `headroom` (default 1.3, at least 1). A corridor with no load keeps its
-   capacity.
-2. A `dc_to_pop` link gets `dc_to_pop_factor` (default 1.2) times the sum of the
-   corridor capacities at its PoP.
+   times `headroom` (default 1.3, at least 1). A corridor with no load keeps
+   its capacity.
+2. A `dc_to_pop` link gets `dc_to_pop_factor` (default 1.2) times the sum of
+   the corridor capacities at its PoP.
 3. An `intra_metro` link gets `intra_metro_factor` (default 0.8) times the
    smaller of the corridor sums at its two PoPs.
 
-Each result is rounded up to a multiple of `quantum`, in the model's rate unit.
-If `quantum` is omitted or zero, the multiple is one rate unit. By default a link
-never gets less than the capacity it already had. Set `keep_base` to `false` to
-size it from the traffic alone. Budgets must be whole numbers of rate units, so
-that wiring can split them. The step therefore refuses, by link name, a
-fractional budget that an explicit quantum leaves and a fractional capacity that
-it has to keep, also on an idle corridor.
+Each result is rounded up to a multiple of `quantum`, in the model's rate
+unit. If `quantum` is omitted or zero, the multiple is one rate unit. By
+default a link never gets less than the capacity it already had. Set
+`keep_base` to `false` to size it from the traffic alone. Budgets must be
+whole numbers of rate units, so that wiring can split them. The step therefore
+refuses, by link name, a fractional budget that an explicit quantum leaves and
+a fractional capacity that it has to keep, also on an idle corridor.
 
 The step has these requirements of its input:
 
-- The matrix contains at least one demand, and each demand resolves to one site
-  at each end. A positive demand between cities that no corridors connect is
-  refused.
+- The matrix contains at least one demand, and each demand resolves to one
+  site at each end. A positive demand between cities that no corridors connect
+  is refused.
 - The model has at least one link between cities, and every such link has one
   positive integer metric for both directions.
 - Each site link is a named link of its own under the top-level
-  `network.links`. Counted links, links declared inside a node and declarations
-  that expand to several site links are refused, as is a plain link between
-  sites without one of the three kinds.
+  `network.links`. Counted links, links declared inside a node and
+  declarations that expand to several site links are refused, as is a plain
+  link between sites without one of the three kinds.
 
 Other links stay unchanged, and so do links that are already wired. Demand
 rates, demand scales and kept capacities enter the calculation at the exact
-values of the model, and the factors and the quantum as the decimals you wrote.
+values of the model, and the factors and the quantum as the decimals you
+wrote.
 
 ## Raise the capacity of chosen links
 
@@ -542,23 +548,25 @@ assert record[0]["augmented_links"] == {"ab": {"before": 6400, "after": 12800}}
 ```
 
 The record of the step lists every raised link in `augmented_links` with its
-capacity `before` and `after`. Read it to see what a selection reached, because
-two cities can have links over several routes. Add `via` to `match` to choose
-one route.
+capacity `before` and `after`. Read it to see what a selection reached,
+because two cities can have links over several routes. Add `via` to `match` to
+choose one route.
 
 Only the selected links change. `sizing` does not run again, so the links
 inside a city keep their capacity unless an entry selects them as well. The
-factor applies to the capacity in the model that the step receives, and a recipe
-that runs again starts again from the sized budget.
+factor applies to the capacity in the model that the step receives, and a
+recipe that runs again starts again from the sized budget.
 
 The step refuses
 
 - an entry that selects no link
 - a factor of 1 or less
 - a result that is not a whole number of model units
-- a link that an earlier entry or an earlier `augment` step of the recipe raised
+- a link that an earlier entry or an earlier `augment` step of the recipe
+  raised
 - a link with zero capacity, or with a capacity that a rule supplies
-- a counted link, a link declared inside a node, or a link that is already wired
+- a counted link, a link declared inside a node, or a link that is already
+  wired
 
 To put a second link on the same route instead, use `add` after `sizing` and
 repeat the metric, carrier and kind of the first link:
@@ -586,12 +594,13 @@ it.
 
 ## Wire a sized site network
 
-`wiring` turns sites into devices and site links into wires. It needs plain site
-links with their capacities, such as the output of `sizing`. `pop` names the
-[site blueprint](#site-blueprints) for the PoPs, by default `single_router`. To
-use the design in some cities only, list them in `at`. The other PoPs then get
-`single_router`. A blueprint that the model already defines can serve as the PoP
-design too. The site library is added to the output.
+`wiring` turns sites into devices and site links into wires. It needs plain
+site links with their capacities, such as the output of `sizing`. `pop` names
+the [site blueprint](#site-blueprints) for the PoPs, by default
+`single_router`. To use the design in some cities only, list them in `at`. The
+other PoPs then get `single_router`. A blueprint that the model already
+defines can serve as the PoP design too. The site library is added to the
+output.
 
 ```python
 from netlab_model import build_model, model_document
@@ -629,53 +638,55 @@ bundle = model_document(fixed)["network"]["links"]["ab"]["links"]
 assert [wire["capacity"] for wire in bundle.values()] == [800] * 4
 ```
 
-Each site link stays in the model as the holder of its wires, with the same name
-and endpoints. A wire keeps the kind, the metric and the physical carrier of the
-link, including the counts of named circuits. Wires end at the devices with
-`attrs.edge: true`. For the locations of sites and for this mark, inherited
-values and model rules count. A DC site such as `A/dc` has a single device,
-`A/dc/dc/dc`.
+Each site link stays in the model as the holder of its wires, with the same
+name and endpoints. A wire keeps the kind, the metric and the physical carrier
+of the link, including the counts of named circuits. Wires end at the devices
+with `attrs.edge: true`. For the locations of sites and for this mark,
+inherited values and model rules count. A DC site such as `A/dc` has a single
+device, `A/dc/dc/dc`.
 
 By default the step makes as many wires as the larger side has edge devices.
 The devices of both sides are paired in model address order, and those of the
 smaller side are repeated equally often. The step refuses a link whose sides
-cannot be paired this way. It
-[divides the budget into whole units](#split-a-wire-budget) for each sending end
-separately and refuses a fractional budget.
+cannot be paired this way. It [divides the budget into whole
+units](#split-a-wire-budget) for each sending end separately and refuses a
+fractional budget.
 
 ### Wires of a fixed capacity
 
-With `wire_capacity`, every wire has that usable capacity, a positive number in
-the model's rate unit, and the budget determines how many wires there are: 3,200
-Gb/s at 800 Gb/s gives four, however many devices the sites have. The budget
-must be positive, the same in both directions and a whole multiple of the wire
-capacity in decimal arithmetic. The refusal names the link and its budget.
+With `wire_capacity`, every wire has that usable capacity, a positive number
+in the model's rate unit, and the budget determines how many wires there are:
+3,200 Gb/s at 800 Gb/s gives four, however many devices the sites have. The
+budget must be positive, the same in both directions and a whole multiple of
+the wire capacity in decimal arithmetic. The refusal names the link and its
+budget.
 
-These wires are spread evenly over the edge devices. A site takes its devices in
-turn across all of its links: one device from each group in model address order,
-then the second device of each group that has one, and so on. A group consists of
-the devices with the same immediate parent, whatever the levels above it. As a
-result, the numbers of external wires on any two devices of a site differ by at
-most one, each link uses as many different devices as its number of wires allows,
-and with groups of equal size it reaches every group before it returns to one.
+These wires are spread evenly over the edge devices. A site takes its devices
+in turn across all of its links: one device from each group in model address
+order, then the second device of each group that has one, and so on. A group
+consists of the devices with the same immediate parent, whatever the levels
+above it. As a result, the numbers of external wires on any two devices of a
+site differ by at most one, each link uses as many different devices as its
+number of wires allows, and with groups of equal size it reaches every group
+before it returns to one.
 
 The order in which links are declared has no effect. The step handles them by
-the declaration order of their sites, and links between the same sites by kind,
-budget, metric in each direction, carrier and finally name.
+the declaration order of their sites, and links between the same sites by
+kind, budget, metric in each direction, carrier and finally name.
 
 ### Demands of data centres
 
-A demand that ends at a DC site is moved to the device of that site. This works
-if the end is the address of the site, a list with that one address or
-`{nodes: address}`. The form, rate and priority of the demand stay the same. The
-step refuses a demand that reaches a DC site through a filter, condition, label,
-template or parameter. Write the site address directly, or add such a demand
-after wiring with the address of the device.
+A demand that ends at a DC site is moved to the device of that site. This
+works if the end is the address of the site, a list with that one address or
+`{nodes: address}`. The form, rate and priority of the demand stay the same.
+The step refuses a demand that reaches a DC site through a filter, condition,
+label, template or parameter. Write the site address directly, or add such a
+demand after wiring with the address of the device.
 
 ## Equip a wired network
 
-Run `equipment` after `wiring` to assign platforms to devices and optics to the
-ends of the wires between sites. The components must already be in the
+Run `equipment` after `wiring` to assign platforms to devices and optics to
+the ends of the wires between sites. The components must already be in the
 `components` section of the model.
 
 ```python
@@ -712,25 +723,25 @@ assert cost.power == 32
 ```
 
 `platforms` maps the `attrs.role` of a device to a platform component. Each
-device with that role gets one platform, and devices of other roles stay as they
-are. Every role in the map must match at least one device.
+device with that role gets one platform, and devices of other roles stay as
+they are. Every role in the map must match at least one device.
 
 `optics` maps `local_role->remote_role` to the optic at the local end. Every
-pair in the map must occur on a wire between sites, and unless the map is empty,
-every such wire with positive capacity needs an assignment at both ends. An
-optic must have a positive `attrs.capacity` in the model's rate unit.
+pair in the map must occur on a wire between sites, and unless the map is
+empty, every such wire with positive capacity needs an assignment at both
+ends. An optic must have a positive `attrs.capacity` in the model's rate unit.
 
 Each end gets the smallest whole number of optics that covers the capacity of
-the wire. At 800 Gb/s per optic, a wire of 1601 Gb/s needs three at each end. If
-the capacities of the two directions differ, both ends must cover the larger
-one, because the wire is full-duplex. The capacities are compared as written
-decimals.
+the wire. At 800 Gb/s per optic, a wire of 1601 Gb/s needs three at each end.
+If the capacities of the two directions differ, both ends must cover the
+larger one, because the wire is full-duplex. The capacities are compared as
+written decimals.
 
-A wire with zero capacity in both directions gets no optics and adds no cost for
-them. If such a wire still has an optic once all rules of the model have been
-applied, either written explicitly or as the default optic of a platform, the
-step refuses it and names the wire and the device. The capacities of wires and
-the optics inside sites stay unchanged.
+A wire with zero capacity in both directions gets no optics and adds no cost
+for them. If such a wire still has an optic once all rules of the model have
+been applied, either written explicitly or as the default optic of a platform,
+the step refuses it and names the wire and the device. The capacities of wires
+and the optics inside sites stay unchanged.
 
 ## Place ports and line cards
 
@@ -742,62 +753,62 @@ changed.
 ### Ports
 
 `port_size` is the capacity of one port in the model's rate unit, 800 by
-default. A wire gets enough whole ports for its larger direction: with size 800, a
-wire of 1601 takes three. The wire then runs over one circuit per port, and its
-capacity in each direction is divided equally among them. The step keeps the
-capacity and the metric of every wire in both directions and refuses the model if
-it cannot. Sizes and capacities are compared as written decimals.
+default. A wire gets enough whole ports for its larger direction: with size
+800, a wire of 1601 takes three. The wire then runs over one circuit per port,
+and its capacity in each direction is divided equally among them. The step
+keeps the capacity and the metric of every wire in both directions and refuses
+the model if it cannot. Sizes and capacities are compared as written decimals.
 
-The circuits are placed on the carrier that the wire used before. A wire within a
-city (`intra_metro` or `dc_to_pop`) needs a cable tagged
+The circuits are placed on the carrier that the wire used before. A wire
+within a city (`intra_metro` or `dc_to_pop`) needs a cable tagged
 `attrs.kind: metro_cable`, and its port circuits are tagged `port`. An
-`inter_metro_corridor` wire uses its corridor, and its port circuits are tagged
-`lh_port`, so a study that draws failures of city ports does not draw them. A
-cut of a cable takes down all of its ports, and a cut of a highway segment takes
-down the ports in every corridor over that segment.
+`inter_metro_corridor` wire uses its corridor, and its port circuits are
+tagged `lh_port`, so a study that draws failures of city ports does not draw
+them. A cut of a cable takes down all of its ports, and a cut of a highway
+segment takes down the ports in every corridor over that segment.
 
-A wire with zero capacity gets no ports. It keeps its carrier unless other wires
-put ports on that carrier, in which case its `via` is removed.
+A wire with zero capacity gets no ports. It keeps its carrier unless other
+wires put ports on that carrier, in which case its `via` is removed.
 
 The step places these conditions on a wire that it rewrites:
 
 - Its `via` names one cable or corridor, without a count of circuits. It is
-  written on a link under `network.links` or supplied by a top-level link rule,
-  not inside a node or a blueprint. A wire with positive capacity and no `via` is
-  refused.
-- Each device is located at the end of that carrier or at a place inside it. If
-  the carrier ends at a finer place than the location of the device, move the
-  device to that place.
-- No link rule that matches on `via` or `via.*` reaches the wire, before or after
-  its carrier changes. Write the values of such a rule on the wires, or select
-  them by another field.
+  written on a link under `network.links` or supplied by a top-level link
+  rule, not inside a node or a blueprint. A wire with positive capacity and no
+  `via` is refused.
+- Each device is located at the end of that carrier or at a place inside it.
+  If the carrier ends at a finer place than the location of the device, move
+  the device to that place.
+- No link rule that matches on `via` or `via.*` reaches the wire, before or
+  after its carrier changes. Write the values of such a rule on the wires, or
+  select them by another field.
 
 ### Line cards
 
-Without `ports_per_card` the ports belong to no card. The parameter maps names of
-platform components, each installed on at least one device, to the number of ports
-on one of their cards. Devices with other platforms get no cards. The ports of a
-device fill its cards in the order of the wire names, so the order in which wires
-are declared does not matter.
+Without `ports_per_card` the ports belong to no card. The parameter maps names
+of platform components, each installed on at least one device, to the number
+of ports on one of their cards. Devices with other platforms get no cards. The
+ports of a device fill its cards in the order of the wire names, so the order
+in which wires are declared does not matter.
 
 A card is a place inside the location of the device, and the ports on it end
 there, while the device stays where it was. Losing a card therefore takes down
 its ports but not the device.
 
-The step also checks that the ports fit. On a platform component, `attrs.ports`
-limits the number of sockets and `attrs.slots` the number of card slots, each as a
-nonnegative whole number per installed unit. For a platform in `ports_per_card`,
-the slots times the card size limit the sockets too. The end of a wire occupies
-the larger of its number of ports and the number of sockets that its optics need.
-An optic needs one socket unless its component sets `attrs.ports`. Optics of the
-links inside a site count as well. A model in which a device needs more sockets
-than it has is refused.
+The step also checks that the ports fit. On a platform component,
+`attrs.ports` limits the number of sockets and `attrs.slots` the number of
+card slots, each as a nonnegative whole number per installed unit. For a
+platform in `ports_per_card`, the slots times the card size limit the sockets
+too. The end of a wire occupies the larger of its number of ports and the
+number of sockets that its optics need. An optic needs one socket unless its
+component sets `attrs.ports`. Optics of the links inside a site count as well.
+A model in which a device needs more sockets than it has is refused.
 
 ## Site blueprints
 
 A site blueprint describes the devices of a site and the links between them.
-[`wiring`](#wire-a-sized-site-network) uses the packaged library, which has four
-designs for a PoP and one for a data centre:
+[`wiring`](#wire-a-sized-site-network) uses the packaged library, which has
+four designs for a PoP and one for a data centre:
 
 | Blueprint | Devices, by `attrs.role` | Links inside the site |
 |---|---|---|
@@ -808,8 +819,9 @@ designs for a PoP and one for a data centre:
 | `dc_region` | 1 `dc` | None |
 
 All devices except the spines have `attrs.edge: true` and can end a wire to
-another site. The internal links have `attrs.kind: fabric` and state the optics at
-each end. The library assigns no platforms and does not connect sites.
+another site. The internal links have `attrs.kind: fabric` and state the
+optics at each end. The library assigns no platforms and does not connect
+sites.
 
 You can also use the library in a model that you write by hand. Save this as
 `site.yml`:
@@ -835,11 +847,11 @@ with as_file(library) as path:
 
 ## Split a wire budget
 
-`split_capacity(budget, wire_names)` is the function that wiring uses to divide
-the capacity of a link among its wires, in whole units and without a remainder.
-Every wire gets the whole quotient, and the first names in Python's string order
-get one unit more until the remainder is used up. The result maps the names, in
-that order, to integers that sum to the budget.
+`split_capacity(budget, wire_names)` is the function that wiring uses to
+divide the capacity of a link among its wires, in whole units and without a
+remainder. Every wire gets the whole quotient, and the first names in Python's
+string order get one unit more until the remainder is used up. The result maps
+the names, in that order, to integers that sum to the budget.
 
 ```python
 from netlab_topogen import split_capacity
@@ -847,12 +859,12 @@ from netlab_topogen import split_capacity
 assert split_capacity(11, ["w02", "w01"]) == {"w01": 6, "w02": 5}
 ```
 
-The function handles one direction. For a link with two directions, call it with
-the budget of each.
+The function handles one direction. For a link with two directions, call it
+with the budget of each.
 
 A budget is a float or any `numbers.Rational`, including NumPy integers and
-`Fraction`, but not a boolean. It must be finite, nonnegative and whole. A float
-counts at its exact binary value. A budget of zero gives every wire zero
+`Fraction`, but not a boolean. It must be finite, nonnegative and whole. A
+float counts at its exact binary value. A budget of zero gives every wire zero
 capacity. The names are any iterable of distinct strings that are not blank. A
 single string or bytes object raises `TypeError`. An invalid budget, an empty
 iterable and an invalid or repeated name raise `ValueError`.

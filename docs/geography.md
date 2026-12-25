@@ -1,13 +1,13 @@
 # Geography for network recipes
 
 A recipe starts from a map of cities and of the physical routes between them.
-You can read a map from a file or generate one from US Census archives, and pass
-the result to the [site and link steps](recipes.md#generate-sites).
+You can read a map from a file or generate one from US Census archives, and
+pass the result to the [site and link steps](recipes.md#generate-sites).
 
 ## Read a geography file
 
-The `geography` step loads a NetLab-Model YAML document that contains `physical`
-and may contain `units`, but no other section. Save this example as
+The `geography` step loads a NetLab-Model YAML document that contains
+`physical` and may contain `units`, but no other section. Save this example as
 `fork.geo.yaml`:
 
 ```yaml
@@ -32,34 +32,38 @@ assert physical.effective("length").value.decode(physical.rows(["ab"])) == [33]
 ```
 
 A city is a place tagged `attrs.kind: metro`, and a road junction is a place
-without that tag. Each carrier states its `length` and its kind: `segment` for a
-piece of highway, `access` for the fibre between the centre of a city and its
-nearest road point. A corridor lists the chain of its carriers under `segments`,
-and NetLab-Model checks the chain and adds up the length, access fibres
-included. Write a carrier that several corridors share once and name it in each of
-them. To draw highway cuts in proportion to length, select the carriers with
-`attrs.kind: segment`, which leaves the access fibres out.
+without that tag. Each carrier states its `length` and its kind: `segment` for
+a piece of highway, `access` for the fibre between the centre of a city and
+its nearest road point. A corridor lists the chain of its carriers under
+`segments`, and NetLab-Model checks the chain and adds up the length, access
+fibres included. Write a carrier that several corridors share once and name it
+in each of them. To draw highway cuts in proportion to length, select the
+carriers with `attrs.kind: segment`, which leaves the access fibres out.
 
-The step replaces `physical` in the recipe's model and nothing else. The length
-units of the file and the model must agree, where a missing `units.length` means
-kilometres (`km`). The time units must agree too if any physical record in the
-file states `delay`, `delay_per_length`, `time_to_failure` or `time_to_repair`,
-and a missing `units.time` means seconds (`s`). The error for a mismatch names both
-units and the file. If the model refers to a physical element that the new map
-does not have, the refusal names the reference and the file.
+The step replaces `physical` in the recipe's model and nothing else. The
+length units of the file and the model must agree, where a missing
+`units.length` means kilometres (`km`). The time units must agree too if any
+physical record in the file states `delay`, `delay_per_length`,
+`time_to_failure` or `time_to_repair`, and a missing `units.time` means
+seconds (`s`). The error for a mismatch names both units and the file. If the
+model refers to a physical element that the new map does not have, the refusal
+names the reference and the file.
 
 ## Download the geographic data
 
 Generating a map needs the geography extra, installed with
-`python -m pip install 'netlab-topogen[geography]'`, and three files from the US
-Census Bureau. Save them in a directory `data/` and leave them zipped:
+`python -m pip install 'netlab-topogen[geography]'`, and three files from the
+US Census Bureau. Save them in a directory `data/` and leave them zipped:
 
-- [Urban areas (2020)](https://www2.census.gov/geo/tiger/TIGER2020/UAC/tl_2020_us_uac20.zip)
-- [Primary roads (2024)](https://www2.census.gov/geo/tiger/TIGER2024/PRIMARYROADS/tl_2024_us_primaryroads.zip)
-- [State boundaries (2024)](https://www2.census.gov/geo/tiger/GENZ2024/shp/cb_2024_us_state_500k.zip)
+- [Urban areas
+  (2020)](https://www2.census.gov/geo/tiger/TIGER2020/UAC/tl_2020_us_uac20.zip)
+- [Primary roads
+  (2024)](https://www2.census.gov/geo/tiger/TIGER2024/PRIMARYROADS/tl_2024_us_primaryroads.zip)
+- [State boundaries
+  (2024)](https://www2.census.gov/geo/tiger/GENZ2024/shp/cb_2024_us_state_500k.zip)
 
-The command `netlab-topogen generate` turns them into a geography file. To build
-the corridor between Nashville and New Orleans, save these settings as
+The command `netlab-topogen generate` turns them into a geography file. To
+build the corridor between Nashville and New Orleans, save these settings as
 `census-settings.yml`:
 
 ```yaml
@@ -80,15 +84,16 @@ netlab-topogen generate \
 ```
 
 This writes `census.geo.yaml` with two cities and one corridor about 870.46 km
-long, ready for the [`geography` step](#read-a-geography-file). The settings file
-has the same keys as the `settings` parameter of the Python step described below,
-and without `--settings` the defaults apply. Lengths, distances and radii are in
-kilometres, because the command starts from an empty model.
+long, ready for the [`geography` step](#read-a-geography-file). The settings
+file has the same keys as the `settings` parameter of the Python step
+described below, and without `--settings` the defaults apply. Lengths,
+distances and radii are in kilometres, because the command starts from an
+empty model.
 
 ## Generate geography from Census data
 
-Within a recipe, the step `geography_from_census` reads the same
-[three files](#download-the-geographic-data) and replaces `physical`. This example
+Within a recipe, the step `geography_from_census` reads the same [three
+files](#download-the-geographic-data) and replaces `physical`. This example
 builds the corridor of the previous section:
 
 ```python
@@ -115,110 +120,114 @@ model, record = run(
 Path("census.geo.yaml").write_text(write_model(model), encoding="utf-8")
 ```
 
-Lengths, distances and radii, in the settings as well as in the result, use the
-`units.length` of the recipe's model, by default kilometres. The record of the run
-identifies each archive by the digest of its bytes.
+Lengths, distances and radii, in the settings as well as in the result, use
+the `units.length` of the recipe's model, by default kilometres. The record of
+the run identifies each archive by the digest of its bytes.
 
 To reuse a map without generating it again, save it and read it back with
-`geography`. If the recipe started from an empty model, save the returned model
-with `write_model`, as above. From a larger model, save the `physical` section
-together with its `units.length`, which you may omit for kilometres.
+`geography`. If the recipe started from an empty model, save the returned
+model with `write_model`, as above. From a larger model, save the `physical`
+section together with its `units.length`, which you may omit for kilometres.
 
 ### Choose the cities and roads
 
-[`settings`](../netlab_topogen/schemas/geography_settings.json) groups its options
-into `projection`, `clustering`, `highway_processing`, `corridors` and
-`validation`. An omitted option has its default, and an unknown one is refused.
-Options that count something, such as `corridors.k_paths`, must be written as
-integers: `1.0` and booleans are refused.
+[`settings`](../netlab_topogen/schemas/geography_settings.json) groups its
+options into `projection`, `clustering`, `highway_processing`, `corridors` and
+`validation`. An omitted option has its default, and an unknown one is
+refused. Options that count something, such as `corridors.k_paths`, must be
+written as integers: `1.0` and booleans are refused.
 
 The step builds the network of corridors in four stages.
 
-1. **Roads.** Each road vertex moves to the nearest point of a grid whose spacing
-   is `highway_processing.snap_precision` (default 0.01 km). Vertices on the same
-   grid point merge, which joins the roads that meet there. A road edge is
-   measured as the straight line between two consecutive moved vertices. If the
-   resulting road network is in several pieces, the step keeps the one with the
-   most road length, counting each edge once. Between pieces of equal length it
-   keeps the one with the smallest vertex, comparing x and then y.
+1. **Roads.** Each road vertex moves to the nearest point of a grid whose
+   spacing is `highway_processing.snap_precision` (default 0.01 km). Vertices
+   on the same grid point merge, which joins the roads that meet there. A road
+   edge is measured as the straight line between two consecutive moved
+   vertices. If the resulting road network is in several pieces, the step
+   keeps the one with the most road length, counting each edge once. Between
+   pieces of equal length it keeps the one with the smallest vertex, comparing
+   x and then y.
 2. **Cities.** The step takes the `clustering.metro_clusters` urban areas with
    the most land, 30 by default and at least 2. To make sure that certain
-   areas are among them, list patterns in `clustering.override_metro_clusters`. Each
-   is a regular expression, matched without regard to case, and selects the
-   largest area whose name it matches. The patterns must select different areas.
-   Each city gets a straight access fibre to the nearest vertex of the road
-   network. The step refuses a city farther from it than
-   `validation.max_metro_highway_distance` (default 10 km), a city with two
-   equally near vertices, and two cities with the same nearest vertex.
+   areas are among them, list patterns in
+   `clustering.override_metro_clusters`. Each is a regular expression, matched
+   without regard to case, and selects the largest area whose name it matches.
+   The patterns must select different areas. Each city gets a straight access
+   fibre to the nearest vertex of the road network. The step refuses a city
+   farther from it than `validation.max_metro_highway_distance` (default 10
+   km), a city with two equally near vertices, and two cities with the same
+   nearest vertex.
 3. **Pairs.** Each city proposes the `corridors.k_nearest` (default 3) cities
-   nearest to it in a straight line. `corridors.max_edge` limits the straight-line
-   distance of a proposed pair and `corridors.max_corridor_distance` its distance
-   by road, which is the shortest road route between the two access vertices.
-   Neither limit is set by default, and a pair exactly at a limit is kept. The step
-   then goes through all pairs from the shortest road distance to the longest,
-   pairs of equal distance in the order of their Census area codes. It adds a pair
-   if its cities are not yet connected, or if losing one of the pairs chosen so far
-   would separate them. The two limits do not apply to these additions.
-4. **Routes.** Each pair gets up to `corridors.k_paths` routes, one by default,
-   and each route becomes a corridor. They are the shortest paths without
-   repeated points, by the sum of the unrounded edge lengths with the access
-   fibres.
+   nearest to it in a straight line. `corridors.max_edge` limits the
+   straight-line distance of a proposed pair and
+   `corridors.max_corridor_distance` its distance by road, which is the
+   shortest road route between the two access vertices. Neither limit is set
+   by default, and a pair exactly at a limit is kept. The step then goes
+   through all pairs from the shortest road distance to the longest, pairs of
+   equal distance in the order of their Census area codes. It adds a pair if
+   its cities are not yet connected, or if losing one of the pairs chosen so
+   far would separate them. The two limits do not apply to these additions.
+4. **Routes.** Each pair gets up to `corridors.k_paths` routes, one by
+   default, and each route becomes a corridor. They are the shortest paths
+   without repeated points, by the sum of the unrounded edge lengths with the
+   access fibres.
 
-The result is one connected network of corridors, and with three or more cities it
-stays connected when any one corridor is lost. This does not hold for the loss of
-a road. Corridors may share highway segments, and losing one segment takes down
-every corridor that uses it, which can disconnect cities.
+The result is one connected network of corridors, and with three or more
+cities it stays connected when any one corridor is lost. This does not hold
+for the loss of a road. Corridors may share highway segments, and losing one
+segment takes down every corridor that uses it, which can disconnect cities.
 
 The choice of a road piece, the order of pairs and the road limit compare
-lengths in whole millimetres. Each edge is rounded once, so the sums are exact and
-100 m plus 200 m of road equals 300 m. A diagonal road divided into more edges can
-therefore differ by up to half a millimetre per edge. The road limit itself is
-rounded to the nearest millimetre. The `length` written to the model is instead the
-sum of the measured pieces as decimals, converted to the model's length unit and
-only then rounded to a stored number.
+lengths in whole millimetres. Each edge is rounded once, so the sums are exact
+and 100 m plus 200 m of road equals 300 m. A diagonal road divided into more
+edges can therefore differ by up to half a millimetre per edge. The road limit
+itself is rounded to the nearest millimetre. The `length` written to the model
+is instead the sum of the measured pieces as decimals, converted to the
+model's length unit and only then rounded to a stored number.
 
-A coarser grid merges more road vertices, but it can also separate vertices that
-met on the finer one. It changes the measurements as well: the same road can
-become longer or shorter, and a city can get another access vertex. If a city
-exceeds the access limit, look at the distance in the error before you increase
-`validation.max_metro_highway_distance`.
+A coarser grid merges more road vertices, but it can also separate vertices
+that met on the finer one. It changes the measurements as well: the same road
+can become longer or shorter, and a city can get another access vertex. If a
+city exceeds the access limit, look at the distance in the error before you
+increase `validation.max_metro_highway_distance`.
 
 ### What the map contains
 
 A city is named after its Census area and the code of that area, for example
-`metro-nashville-davidson-` and the code. `attrs.name` has the full Census name for labels,
-such as `Dallas--Fort Worth--Arlington, TX`. An area with a dollar sign in its name
-is refused, because a model would read a variable there. `attrs.lat` and
-`attrs.lon` give the centre in WGS 84 degrees at full precision. `attrs.radius` is
-the radius of a circle with the land area of the city, limited to
-`clustering.max_uac_radius` (default 100 km) and then rounded. The
-[`site_links` step](recipes.md#connect-sites) computes the lengths of cables within
-the city from it.
+`metro-nashville-davidson-` and the code. `attrs.name` has the full Census
+name for labels, such as `Dallas--Fort Worth--Arlington, TX`. An area with a
+dollar sign in its name is refused, because a model would read a variable
+there. `attrs.lat` and `attrs.lon` give the centre in WGS 84 degrees at full
+precision. `attrs.radius` is the radius of a circle with the land area of the
+city, limited to `clustering.max_uac_radius` (default 100 km) and then
+rounded. The [`site_links` step](recipes.md#connect-sites) computes the
+lengths of cables within the city from it.
 
-Only roads and access fibres that a corridor uses are written. A city centre that
-lies on a road vertex needs no access fibre and has none.
+Only roads and access fibres that a corridor uses are written. A city centre
+that lies on a road vertex needs no access fibre and has none.
 
-Road junctions are named `junction-N`. A junction has coordinates where a map needs
-them to draw the roads: at every fork and at the bends that matter. The others are
-written as `{}`. To place one of them, follow the road both ways to the nearest places
-with coordinates, take the junction's share of the road length between them, and go
-that share of the great circle from one to the other. The point is within 500 m of the
-junction, including the rounding of written coordinates to five decimal places (at
-most 0.8 m per point). Which junctions have coordinates depends on the roads that are
-kept and not on the order of the corridors. Lengths are measured in the projected
-plane, so the great circle between two written places can be longer than the stored
-length.
+Road junctions are named `junction-N`. A junction has coordinates where a map
+needs them to draw the roads: at every fork and at the bends that matter. The
+others are written as `{}`. To place one of them, follow the road both ways to
+the nearest places with coordinates, take the junction's share of the road
+length between them, and go that share of the great circle from one to the
+other. The point is within 500 m of the junction, including the rounding of
+written coordinates to five decimal places (at most 0.8 m per point). Which
+junctions have coordinates depends on the roads that are kept and not on the
+order of the corridors. Lengths are measured in the projected plane, so the
+great circle between two written places can be longer than the stored length.
 
 ### Select highway and metro carriers
 
-Within a city many corridors run over the same few pieces of road. Each segment and
-access fibre therefore lists in `attrs.metros`, in name order, the cities whose circle
-contains at least one of its ends. The circle has the radius `attrs.radius` around the
-centre of the city in the projected plane, and an end at exactly that distance counts
-as inside. A carrier in no circle has no `attrs.metros`.
+Within a city many corridors run over the same few pieces of road. Each
+segment and access fibre therefore lists in `attrs.metros`, in name order, the
+cities whose circle contains at least one of its ends. The circle has the
+radius `attrs.radius` around the centre of the city in the projected plane,
+and an end at exactly that distance counts as inside. A carrier in no circle
+has no `attrs.metros`.
 
-To leave city roads out of highway cuts, select the segments without this attribute. To
-select the carriers of one city, use `contains`:
+To leave city roads out of highway cuts, select the segments without this
+attribute. To select the carriers of one city, use `contains`:
 
 ```python
 from netlab_model import build_model, select
@@ -239,5 +248,5 @@ assert model.physical.address(select(model, outside).rows) == ["xy"]
 assert model.physical.address(select(model, in_b).rows) == ["yb"]
 ```
 
-The list applies to the whole length of a carrier. It omits a city whose circle the
-carrier only crosses, with both ends outside.
+The list applies to the whole length of a carrier. It omits a city whose
+circle the carrier only crosses, with both ends outside.
