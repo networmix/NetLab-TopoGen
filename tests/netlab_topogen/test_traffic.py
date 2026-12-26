@@ -913,7 +913,10 @@ def test_seeded_weighting_uses_address_order(model, seed):
         (
             {"preset": "TE_MAXFLOW_UNLIM"},
             TypeError,
-            "unexpected keyword argument 'preset'",
+            "unknown option 'preset'. Step 'traffic' accepts file, model, seed, "
+            "dc_power, rate_per_power, matrix, pair_sets, priority_ratios, samples, "
+            "rounding, rounding_policy, gravity, random_hose, target_crs, "
+            "coordinate_precision.",
         ),
     ],
 )

@@ -10,6 +10,7 @@ from collections import defaultdict
 from collections.abc import Iterator, Mapping
 from dataclasses import dataclass, fields, replace
 from fractions import Fraction
+from inspect import signature
 from typing import TYPE_CHECKING, TypeGuard, TypeVar, cast
 
 import numpy as np
@@ -674,6 +675,9 @@ def _traffic(model: Model, /, *, file: Model | None = None, **parameters) -> Mod
 
 
 class _TrafficStep(_ModelFileStep):
+    def _option_names(self) -> tuple[str, ...]:
+        return (*self.files, *tuple(signature(_generate).parameters)[1:])
+
     def _file_parameters(self, parameters: Mapping[str, object]) -> tuple[str, ...]:
         if "file" not in parameters:
             return ()

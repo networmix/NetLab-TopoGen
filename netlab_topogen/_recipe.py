@@ -8,6 +8,7 @@ from collections.abc import Callable, Iterable, Mapping, Sequence, Set
 from copy import deepcopy
 from dataclasses import dataclass
 from hashlib import sha256
+from inspect import Parameter, signature
 from pathlib import Path
 from typing import NotRequired, TypedDict, cast
 
@@ -17,6 +18,7 @@ from netlab_model import (
     Index,
     Model,
     Place,
+    Refusal,
     Refused,
     build_model,
     build_session,
@@ -72,6 +74,37 @@ class Step:
     def _file_parameters(self, parameters: _Parameters) -> tuple[str, ...]:
         return self.files
 
+    def _option_names(self) -> tuple[str, ...] | None:
+        """The model is passed positionally. An open step checks its own keys."""
+        try:
+            parameters = signature(self.function).parameters.values()
+        except (TypeError, ValueError):
+            # Some extension callables publish no Python signature.
+            return None
+        if any(p.kind == Parameter.VAR_KEYWORD for p in parameters):
+            return None
+        return tuple(
+            p.name
+            for i, p in enumerate(parameters)
+            if p.kind == Parameter.KEYWORD_ONLY
+            or (i > 0 and p.kind == Parameter.POSITIONAL_OR_KEYWORD)
+        )
+
+    def check_options(self, name: str, parameters: _Parameters) -> None:
+        """Check option names before binding values or reading input files."""
+        options = self._option_names()
+        if options is None:
+            return
+        for key in parameters:
+            if isinstance(key, str) and key not in options:
+                choices = ", ".join(options) or "no options"
+                message = f"unknown option {key!r}. Step {name!r} accepts {choices}."
+                if isinstance(self, _AddStep):
+                    # Inline sections have their own source locations.
+                    place = Place("<add>", key_path=(key,))
+                    raise Refused((Refusal("unknown-key", message, (place,)),))
+                raise TypeError(message)
+
     def _answer(
         self, before: Model, after: Model, record: Sequence[StepRecord]
     ) -> _StepAnswer:
@@ -85,6 +118,9 @@ class _ModelFileStep(Step):
 
 
 class _AddStep(Step):
+    def _option_names(self) -> tuple[str, ...]:
+        return (*self.files, *MODEL_SECTIONS)
+
     def _file_argument(self, path: str | Path, data: bytes) -> Document:
         return read_document(data, name=str(path))
 
@@ -386,10 +422,13 @@ def run(
                 for section in step.reads:
                     if _section(document, section) is _MISSING:
                         raise ValueError(f"missing required section {section!r}")
-                arguments, recorded, input_digests = _arguments(parameters, step)
                 position = Place("<recipe>", key_path=("recipe", Index(index), name))
-                file = arguments.get("file") if isinstance(step, _AddStep) else None
+                file = None
                 try:
+                    step.check_options(name, parameters)
+                    arguments, recorded, input_digests = _arguments(parameters, step)
+                    if isinstance(step, _AddStep):
+                        file = arguments.get("file")
                     after = step.function(model, **arguments)
                 except Refused as error:
                     if origins is None or not isinstance(step, _AddStep):

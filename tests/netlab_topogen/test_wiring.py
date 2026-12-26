@@ -922,12 +922,12 @@ def test_already_wired_site_cannot_be_wired_again():
         (
             {"split": "whole"},
             TypeError,
-            "_wire() got an unexpected keyword argument 'split'",
+            "unknown option 'split'. Step 'wiring' accepts pop, at, wire_capacity.",
         ),
         (
             {"mode": "mesh"},
             TypeError,
-            "_wire() got an unexpected keyword argument 'mode'",
+            "unknown option 'mode'. Step 'wiring' accepts pop, at, wire_capacity.",
         ),
     ],
 )

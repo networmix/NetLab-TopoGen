@@ -74,10 +74,15 @@ name.
 
 `run` checks the form of the whole recipe before it calls the first step: each
 entry must map the name of one defined step to a map of parameters.
-`check_recipe(recipe, steps)` makes this check alone. The parameters
-themselves are checked by each step when it runs. A recipe may be a generator,
-which `run` reads to the end first, keeping the parameters as they were when
-each entry came.
+`check_recipe(recipe, steps)` makes this check alone. A recipe may be a
+generator, which `run` reads to the end first, keeping the parameters as
+they were when each entry came.
+
+Parameters are checked when the step runs. If you misspell an option, the
+error names the step and the unknown option and lists the options the step
+accepts. To check names alone before binding values or reading files, call
+`step.check_options(name, parameters)` with the registered step name.
+Custom steps that take `**kwargs` check those names themselves.
 
 A recipe stops at a missing required section, an undeclared write, a result
 that is not a `Model`, or any exception in a step. If an entry causes the

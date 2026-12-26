@@ -412,7 +412,12 @@ def test_written_model_scale_at_the_whole_demand_boundary(scale, budget):
             ValueError,
         ),
         ({"keep_base": 1}, "keep_base must be a boolean", ValueError),
-        ({"enabled": False}, "unexpected keyword argument 'enabled'", TypeError),
+        (
+            {"enabled": False},
+            "unknown option 'enabled'. Step 'sizing' accepts matrix, quantum, "
+            "headroom, dc_to_pop_factor, intra_metro_factor, keep_base.",
+            TypeError,
+        ),
     ],
 )
 def test_invalid_parameters(params, message, kind):

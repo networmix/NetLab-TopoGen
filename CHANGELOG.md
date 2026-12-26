@@ -29,6 +29,8 @@ data centres one uncertain growth factor. Misspelt names in equipment maps, whic
 - **Recipes in Python**: `run` checks the form of every entry before it calls the
   first step. In 0.10.1 the steps ahead of a malformed entry or an unknown step had
   already run by then. A recipe given as a generator is read to its end first.
+  When a step runs with an unknown option, the error names the step and the
+  option and lists the options the step accepts.
 - **`ports`**: the error for a link without `via` names the link and says what to
   write.
 

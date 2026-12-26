@@ -1114,3 +1114,41 @@ def test_recipe_releases_a_start_model_that_a_step_replaced():
         },
     )
     assert counts == [sys.getrefcount(initial[0])]
+
+
+def test_unknown_option_names_the_registered_step_and_its_parameters():
+    def custom(model, count=1, *, label=None):
+        pytest.fail("invalid options reached the step")
+
+    steps = {"keep": Step(keep), "copies": Step(custom)}
+    with pytest.raises(TypeError) as error:
+        run([{"keep": {"any": 1}}, {"copies": {"cout": 2}}], steps=steps)
+    assert (
+        str(error.value) == "unknown option 'cout'. Step 'copies' accepts count, label."
+    )
+    assert error.value.recipe_position == RecipePosition(1, "copies")
+
+
+def test_unknown_file_option_is_reported_before_reading_the_file():
+    with pytest.raises(TypeError) as error:
+        run([{"map": {"fiel": "map.yaml"}}], steps={"map": geography_step})
+    assert str(error.value) == "unknown option 'fiel'. Step 'map' accepts file."
+
+
+def test_unknown_add_option_keeps_the_location_of_the_section():
+    with pytest.raises(Refused) as error:
+        run([{"add": {"netwrok": {}}}], steps={"add": recipe_module.add})
+    (issue,) = error.value.refusals
+    assert issue.rule == "unknown-key"
+    assert (
+        issue.message
+        == "unknown option 'netwrok'. Step 'add' accepts file, "
+        + ", ".join(netlab_model.MODEL_SECTIONS)
+        + "."
+    )
+    assert issue.places[0].key_path == (
+        "recipe",
+        netlab_model.Index(0),
+        "add",
+        "netwrok",
+    )
