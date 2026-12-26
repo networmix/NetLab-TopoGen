@@ -480,8 +480,17 @@ city. For example, if a DC can reach its destination over two PoPs and only
 one route has the lowest total metric, that PoP carries the entire demand.
 
 Every link needs at least the larger of its two directed loads times
-`headroom` (default 1.3, at least 1). Two additional minimums let you reserve
-capacity within a city:
+`headroom` (default 1.3, at least 1). Sizing divides rates continuously.
+NetGraph rounds each demand up to whole units of the solver's resolution
+and divides those units among next hops. At each split, the share of one
+demand on one outgoing link can differ from its continuous share of the
+arriving traffic by at most one unit. Remainders can add up on the same
+link. This matters when a demand is only a few units or `headroom` is 1.
+Run a `placement` question without failures on the finished network. If
+rounding causes a loss, choose a finer `units.resolution` or increase
+`headroom`.
+
+Two additional minimums let you reserve capacity within a city.
 
 1. Size the `inter_metro_corridor` links first. An idle corridor keeps its
    capacity. Sum the resulting corridor capacities at each PoP.
@@ -518,12 +527,8 @@ The step has these requirements of its input:
 Other links stay unchanged, and so do links that are already wired. Demand
 rates, demand scales and kept capacities enter the calculation at the exact
 values of the model, and the factors and the quantum as the decimals you
-wrote. Sizing divides rates as exact fractions. A placement question works
-in whole units of `units.resolution`. For example, three demands of one unit
-each can all send their indivisible remainder over the same one of three
-equal links. Check placement on the finished network, especially with little
-headroom or a coarse resolution. Wiring, forwarding changes and failures can
-also change which links carry the traffic.
+wrote. Wiring, forwarding changes and failures can change which links
+carry the traffic.
 
 ## Raise the capacity of chosen links
 
