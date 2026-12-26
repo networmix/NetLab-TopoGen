@@ -7,6 +7,8 @@ from collections.abc import Mapping
 from fractions import Fraction
 from functools import lru_cache
 from importlib.resources import files
+from itertools import pairwise
+from math import sqrt
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from typing import TYPE_CHECKING, Any
@@ -51,9 +53,61 @@ def _settings_validator() -> Validator:
     return recipe_validator(schema)
 
 
-def _length(edge: Mapping[str, Any]) -> Fraction:
-    """The exact length of a road edge in kilometres."""
-    return sum((decimal(float(part)) for part in edge["length_parts"]), Fraction())
+_Point = tuple[float, float]
+_Circle = tuple[str, _Point, float]
+_Piece = tuple[_Point, Fraction, list[str]]
+
+
+def _pieces(
+    u: _Point, v: _Point, edge: Mapping[str, Any], circles: list[_Circle]
+) -> list[_Piece]:
+    """Cut the original polyline where its set of containing circles changes."""
+    points = edge.get("vertices", (u, v))
+    lengths = edge["length_parts"]
+    if points[0] != u:
+        points, lengths = points[::-1], lengths[::-1]
+    result: list[_Piece] = []
+    for ((x, y), (xx, yy)), part in zip(pairwise(points), lengths, strict=True):
+        dx, dy = xx - x, yy - y
+        squared = dx * dx + dy * dy
+        cuts = {0.0, 1.0}
+        intervals = []
+        for name, (cx, cy), radius in circles:
+            if (
+                max(x, xx) <= cx - radius
+                or min(x, xx) >= cx + radius
+                or max(y, yy) <= cy - radius
+                or min(y, yy) >= cy + radius
+            ):
+                continue
+            # Intersect the line with the disk, then clip to this straight step.
+            a, b = cx - x, cy - y
+            delta = radius * radius * squared - (a * dy - b * dx) ** 2
+            if delta <= 0:
+                continue
+            dot = a * dx + b * dy
+            left = max(0.0, float((dot - sqrt(delta)) / squared))
+            right = min(1.0, float((dot + sqrt(delta)) / squared))
+            if left < right:
+                cuts.update((left, right))
+                intervals.append((name, left, right))
+        length = decimal(float(part))
+        previous = Fraction()
+        for start, end in pairwise(sorted(cuts)):
+            inside = [name for name, lo, hi in intervals if lo <= start and end <= hi]
+            point = (xx, yy) if end == 1 else (x + end * dx, y + end * dy)
+            # Round the position once, never the two adjacent lengths independently.
+            position = (
+                length if end == 1 else min(length, round(length * decimal(end), 12))
+            )
+            if position == previous:
+                continue
+            size = position - previous
+            previous = position
+            if result and result[-1][2] == inside:
+                size += result.pop()[1]
+            result.append((point, size, inside))
+    return result
 
 
 def _physical(
@@ -75,20 +129,6 @@ def _physical(
     points = [metro.coordinates for metro in metros] + junctions
     if not points:
         return {}
-    geographic = Transformer.from_crs(projection, "EPSG:4326", always_xy=True)
-    xs, ys = zip(*points, strict=True)
-    lons, lats = geographic.transform(xs, ys, errcheck=True)
-    coordinates = dict(zip(points, zip(lons, lats, strict=True), strict=True))
-    # Five decimal places give a step of at most 1.12 m on either axis.
-    written = {
-        point: (lon, lat) if point in centres else (round(lon, 5), round(lat, 5))
-        for point, (lon, lat) in coordinates.items()
-    }
-    lengths = {
-        edge: float(_length(graph.edges[edge]) * units_per_kilometre)
-        for edge in used_edges
-    }
-    located = places_to_keep(lengths, coordinates, written, centres, _PLACE_TOLERANCE_M)
     metro_names = {}
     places = {}
     circles = []
@@ -104,7 +144,31 @@ def _physical(
         metro_names[metro.metro_id] = places[metro.coordinates] = name
         radius = decimal(float(metro.radius))
         radius_m = float(radius * 1000)
-        circles.append((name, metro.coordinates, radius_m * radius_m))
+        circles.append((name, metro.coordinates, radius_m))
+    circles.sort()
+    divided = {edge: _pieces(*edge, graph.edges[edge], circles) for edge in used_edges}
+    points.extend(point for pieces in divided.values() for point, _, _ in pieces[:-1])
+    geographic = Transformer.from_crs(projection, "EPSG:4326", always_xy=True)
+    xs, ys = zip(*points, strict=True)
+    lons, lats = geographic.transform(xs, ys, errcheck=True)
+    coordinates = dict(zip(points, zip(lons, lats, strict=True), strict=True))
+    # Five decimal places give a step of at most 1.12 m on either axis.
+    written = {
+        point: (lon, lat) if point in centres else (round(lon, 5), round(lat, 5))
+        for point, (lon, lat) in coordinates.items()
+    }
+    lengths = {
+        edge: float(sum(part[1] for part in pieces) * units_per_kilometre)
+        for edge, pieces in divided.items()
+    }
+    # A new boundary can change interpolation along either neighbouring stretch.
+    anchors = centres | {
+        point for edge, pieces in divided.items() if len(pieces) > 1 for point in edge
+    }
+    located = places_to_keep(lengths, coordinates, written, anchors, _PLACE_TOLERANCE_M)
+    for metro in sorted(metros, key=lambda metro: metro.metro_id):
+        name = metro_names[metro.metro_id]
+        radius = decimal(float(metro.radius))
         lon, lat = coordinates[metro.coordinates]
         physical[name] = {
             "attrs": {
@@ -124,37 +188,41 @@ def _physical(
             physical[names[point]] = {"attrs": {"lat": lat, "lon": lon}}
     physical.update((names[point], {}) for point in junctions if point not in located)
 
-    # A carrier lies in every metro whose circle holds either of its ends,
-    # measured in the projected plane.
-    within = {
-        (x, y): {
-            name
-            for name, (cx, cy), squared_radius in circles
-            if (x - cx) * (x - cx) + (y - cy) * (y - cy) <= squared_radius
-        }
-        for x, y in ends
-    }
     carriers = {}
     for i, (u, v) in enumerate(sorted(used_edges), start=1):
         edge = graph[u][v]
         if edge.get("edge_type") == "metro_anchor":
-            kind, name = "access", f"access-{i}"
+            kind, stem = "access", f"access-{i}"
         else:
-            kind, name = "segment", f"segment-{edge['segment_id']}"
-        attrs: dict[str, object] = {"kind": kind}
-        if metros_around := sorted(within[u] | within[v]):
-            attrs["metros"] = metros_around
-        physical[name] = {
-            "ends": [places[u], places[v]],
-            "length": lengths[u, v],
-            "attrs": attrs,
-        }
-        carriers[u, v] = carriers[v, u] = name
+            kind, stem = "segment", f"segment-{edge['segment_id']}"
+        pieces = divided[u, v]
+        start = places[u]
+        route = []
+        for j, (point, length, inside) in enumerate(pieces, 1):
+            name = stem if len(pieces) == 1 else f"{stem}-{j}"
+            end = places[v]
+            if j < len(pieces):
+                # Roads that cross at a boundary need separate places.
+                end = f"boundary-{i}-{j}"
+                lon, lat = written[point]
+                physical[end] = {"attrs": {"lat": lat, "lon": lon}}
+            attrs: dict[str, object] = {"kind": kind}
+            if inside:
+                attrs["metros"] = inside
+            physical[name] = {
+                "ends": [start, end],
+                "length": float(length * units_per_kilometre),
+                "attrs": attrs,
+            }
+            route.append(name)
+            start = end
+        carriers[u, v] = route
+        carriers[v, u] = route[::-1]
 
     for (a, b, i), path in sorted(paths.items()):
         physical[f"corridor-{a}-{b}-{i}"] = {
             "ends": [metro_names[a], metro_names[b]],
-            "segments": [carriers[u, v] for u, v in path],
+            "segments": [name for u, v in path for name in carriers[u, v]],
         }
     return physical
 

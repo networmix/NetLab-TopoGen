@@ -293,11 +293,17 @@ model's rate unit, so the matrix offers the total power times this number.
 - `uniform` gives every ordered pair of distinct DCs the same rate.
 - `gravity` gives a pair more traffic the more power its DCs have and the
   closer they are.
-- `hose` fits the outbound and the inbound total of each DC to its power times
-  `rate_per_power`, starting from random weights, and then averages the two
-  directions of each pair. No solution exists if one DC needs more than all
-  the others combined or, with pairs within a city excluded, if one city needs
-  more than all the other cities combined. The step refuses such an input.
+- `hose` draws one symmetric matrix per sample. It starts with random weights,
+  fits the outbound and inbound totals of each DC to its power times
+  `rate_per_power`, then averages the two directions of each pair. The fit is
+  infeasible if one DC needs more than all the others combined or, with pairs
+  within a city excluded, one city needs more than all the other cities
+  combined. The step refuses those inputs. Rounding the pair rates can change
+  the totals at a DC.
+
+A network that carries every sample may still lose traffic under another
+matrix with the same totals. The samples neither cover the whole set allowed
+by the hose limits nor establish the worst load on any link.
 
 An integer `seed` is required and makes the random draws repeatable. Draws are
 assigned to the DCs in the order of their addresses in the model, whatever the
@@ -467,19 +473,22 @@ sized, _ = run(
 assert model_document(sized)["network"]["links"]["ab"]["capacity"] == 6400
 ```
 
-Sizing first routes the traffic between cities over the shortest paths of the
-corridor graph by metric. At each city the traffic divides equally among all
-outgoing links on shortest paths, parallel links included. This calculation
-ignores the forwarding policies of the solver and the path exclusions of
-demands. The capacities then follow in this order:
+Sizing routes the selected matrix over the healthy site network. At each
+site, ECMP divides traffic equally among the outgoing links on shortest paths
+by metric, including parallel links. The paths include the links within a
+city. For example, if a DC can reach its destination over two PoPs and only
+one route has the lowest total metric, that PoP carries the entire demand.
 
-1. An `inter_metro_corridor` link gets the larger of its two directed loads
-   times `headroom` (default 1.3, at least 1). A corridor with no load keeps
-   its capacity.
-2. A `dc_to_pop` link gets `dc_to_pop_factor` (default 1.2) times the sum of
-   the corridor capacities at its PoP.
-3. An `intra_metro` link gets `intra_metro_factor` (default 0.8) times the
-   smaller of the corridor sums at its two PoPs.
+Every link needs at least the larger of its two directed loads times
+`headroom` (default 1.3, at least 1). Two additional minimums let you reserve
+capacity within a city:
+
+1. Size the `inter_metro_corridor` links first. An idle corridor keeps its
+   capacity. Sum the resulting corridor capacities at each PoP.
+2. On a `dc_to_pop` link, reserve at least `dc_to_pop_factor` (default 1.2)
+   times that sum at its PoP.
+3. On an `intra_metro` link, reserve at least `intra_metro_factor` (default
+   0.8) times the smaller of the two PoP sums.
 
 Each result is rounded up to a multiple of `quantum`, in the model's rate
 unit. If `quantum` is omitted or zero, the multiple is one rate unit. By
@@ -492,10 +501,15 @@ a fractional capacity that it has to keep, also on an idle corridor.
 The step has these requirements of its input:
 
 - The matrix contains at least one demand, and each demand resolves to one
-  site at each end. A positive demand between cities that no corridors connect
-  is refused.
-- The model has at least one link between cities, and every such link has one
+  site at each end. A positive demand needs a route between those sites,
+  even within one city.
+- The model has at least one link between cities. Every site link has one
   positive integer metric for both directions.
+- With no routing policy, sizing assumes shortest-path ECMP. If you declare
+  forwarding on the sites, use `routing: shortest_paths` with equal shares,
+  multipath and parallel edges. Sizing refuses meshes, transit restrictions,
+  drains and path exclusions on the selected traffic. For other policies,
+  set capacities explicitly and check them with a placement question.
 - Each site link is a named link of its own under the top-level
   `network.links`. Counted links, links declared inside a node and
   declarations that expand to several site links are refused, as is a plain
@@ -504,7 +518,12 @@ The step has these requirements of its input:
 Other links stay unchanged, and so do links that are already wired. Demand
 rates, demand scales and kept capacities enter the calculation at the exact
 values of the model, and the factors and the quantum as the decimals you
-wrote.
+wrote. Sizing divides rates as exact fractions. A placement question works
+in whole units of `units.resolution`. For example, three demands of one unit
+each can all send their indivisible remainder over the same one of three
+equal links. Check placement on the finished network, especially with little
+headroom or a coarse resolution. Wiring, forwarding changes and failures can
+also change which links carry the traffic.
 
 ## Raise the capacity of chosen links
 
@@ -740,6 +759,14 @@ the wire. At 800 Gb/s per optic, a wire of 1601 Gb/s needs three at each end.
 If the capacities of the two directions differ, both ends must cover the
 larger one, because the wire is full-duplex. The capacities are compared as
 written decimals.
+
+If a platform declares `attrs.ports`, the installed optics must fit that
+many sockets per platform. An optic takes one socket unless it declares
+its own `attrs.ports`. The check includes default optics and optics inside
+the site. If the device runs out of sockets, choose a larger platform or
+wire the site with more devices. Without a declared limit the step cannot
+verify the socket budget. The [ports step](#place-ports-and-line-cards)
+also checks the circuits and the layout of line cards.
 
 A wire with zero capacity in both directions gets no optics and adds no cost
 for them. If such a wire still has an optic once all rules of the model have

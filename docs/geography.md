@@ -219,12 +219,17 @@ great circle between two written places can be longer than the stored length.
 
 ### Select highway and metro carriers
 
-Within a city many corridors run over the same few pieces of road. Each
-segment and access fibre therefore lists in `attrs.metros`, in name order, the
-cities whose circle contains at least one of its ends. The circle has the
-radius `attrs.radius` around the centre of the city in the projected plane,
-and an end at exactly that distance counts as inside. A carrier in no circle
-has no `attrs.metros`.
+Census generation cuts a road or access fibre wherever it enters or leaves
+a city circle. The circle has radius `attrs.radius` around the centre of the
+city in the projected plane. The cuts follow each straight step of the
+snapped road, including bends between junctions. A point of tangency alone
+adds no city length. Each piece lists all cities that contain its interior
+in `attrs.metros`, in name order. Outside every city the attribute is absent.
+
+A boundary place has a name of the form `boundary-N-I` and coordinates. All
+corridors on the same road use the same pieces, in travel order. Cuts come
+after route selection. Their positions along a straight step are rounded to
+the nearest nanometre before taking differences for the lengths.
 
 To leave city roads out of highway cuts, select the segments without this
 attribute. To select the carriers of one city, use `contains`:
@@ -248,5 +253,7 @@ assert model.physical.address(select(model, outside).rows) == ["xy"]
 assert model.physical.address(select(model, in_b).rows) == ["yb"]
 ```
 
-The list applies to the whole length of a carrier. It omits a city whose
-circle the carrier only crosses, with both ends outside.
+Reading a saved geography preserves its declarations. Regenerate the map
+from the Census archives to get the boundary cuts. If you combine adjacent
+pieces yourself, keep every change in `attrs.metros`. Copying the first
+piece’s list onto a longer road can exclude the entire road from cuts.

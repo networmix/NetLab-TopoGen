@@ -63,7 +63,10 @@ def _capacities(value):
 def _asymmetric(base=10):
     return _document(
         {"ab": _link("A/pop[1]", "B/pop[1]", base=base)},
-        {"out": _demand("A/dc", "B/dc", 2500), "back": _demand("B/dc", "A/dc", 1000)},
+        {
+            "out": _demand("A/pop[1]", "B/pop[1]", 2500),
+            "back": _demand("B/pop[1]", "A/pop[1]", 1000),
+        },
     )
 
 
@@ -84,7 +87,7 @@ def test_refuses_unsupported_site_link_declarations_before_routing(shape):
     if shape == "multi-end":
         start = _document(
             {"ab": _link("A/pop[1]", "B/pop[1]")},
-            {"out": _demand("A/dc", "B/dc", 2500)},
+            {"out": _demand("A/pop[1]", "B/pop[1]", 2500)},
             pops=2,
         )
     links = start["network"]["links"]
@@ -141,7 +144,7 @@ def test_corridor_metric_must_be_one_positive_integer_for_both_directions():
     with pytest.raises(ValueError) as error:
         _size(start)
     assert str(error.value) == (
-        "corridor 'ab': Each corridor must have one positive integer metric "
+        "link 'ab': Each site link must have one positive integer metric "
         "shared by both directions."
     )
 
@@ -181,7 +184,8 @@ def test_peak_headroom_and_explicit_quantum():
 )
 def test_whole_unit_rounding_at_the_quantum_boundary(peak, quantum, expected):
     document = _document(
-        {"ab": _link("A/pop[1]", "B/pop[1]")}, {"out": _demand("A/dc", "B/dc", peak)}
+        {"ab": _link("A/pop[1]", "B/pop[1]")},
+        {"out": _demand("A/pop[1]", "B/pop[1]", peak)},
     )
     assert _capacities(_size(document, headroom=1.3, quantum=quantum)[0]) == {
         "ab": expected
@@ -203,7 +207,7 @@ def test_base_minimum_is_applied_after_quantization():
 def test_without_quantum_provisions_one_whole_model_unit_per_third():
     start = _document(
         {name: _link("A/pop[1]", "B/pop[1]") for name in ("a", "b", "c")},
-        {"d": _demand("A/dc", "B/dc", 1)},
+        {"d": _demand("A/pop[1]", "B/pop[1]", 1)},
     )
     expected = dict.fromkeys(("a", "b", "c"), 1)
     assert _capacities(_size(start, headroom=1, keep_base=False)[0]) == expected
@@ -219,7 +223,7 @@ def test_parallel_links_split_locally_not_equally_over_complete_paths():
         for a, b, count in (("A", "B", 2), ("A", "C", 1), ("B", "D", 1), ("C", "D", 3))
         for i in range(count)
     }
-    start = _document(links, {"d": _demand("A/dc", "D/dc", 120)}, metros="ABCD")
+    start = _document(links, {"d": _demand("A/pop[1]", "D/pop[1]", 120)}, metros="ABCD")
     sized, _ = _size(start, headroom=1.5, quantum=10)
     assert _capacities(sized) == {
         "AB0": 60,
@@ -241,9 +245,9 @@ def test_metric_and_equal_cost_routes_with_different_hop_counts(metric, expected
             "cb": _link("C/pop[1]", "B/pop[1]"),
         },
         {
-            "first": _demand("A/dc", "B/dc", 50),
-            "second": _demand("A/dc", "B/dc", 70),
-            "reverse": _demand("B/dc", "A/dc", 20),
+            "first": _demand("A/pop[1]", "B/pop[1]", 50),
+            "second": _demand("A/pop[1]", "B/pop[1]", 70),
+            "reverse": _demand("B/pop[1]", "A/pop[1]", 20),
         },
         metros="ABC",
     )
@@ -301,7 +305,10 @@ def test_local_links_use_each_pops_sized_egress_including_unused_corridors():
             "intra": _link("A/pop[1]", "A/pop[2]", kind="intra_metro"),
             "other": _link("B/pop[1]", "B/device", kind="unrelated", base=17),
         },
-        {"local": _demand("A/dc", "A/pop[1]", 500), "zero": _demand("A/dc", "B/dc", 0)},
+        {
+            "local": _demand("A/dc", "A/pop[1]", 500),
+            "zero": _demand("A/pop[1]", "B/pop[1]", 0),
+        },
         metros="ABC",
         pops=2,
     )
@@ -311,7 +318,7 @@ def test_local_links_use_each_pops_sized_egress_including_unused_corridors():
         "ab": 100,
         "ac": 200,
         "ab2": 80,
-        "dc1": 360,
+        "dc1": 650,
         "dc2": 100,
         "intra": 70,
         "other": 17,
@@ -348,7 +355,9 @@ def test_disconnected_demand_refuses_without_mutating_the_document():
         metros="ABC",
     )
     before = deepcopy(start)
-    with pytest.raises(ValueError, match="no corridor route from 'A' to 'C'") as error:
+    with pytest.raises(
+        ValueError, match="no site route from 'A/dc' to 'C/dc'"
+    ) as error:
         _size(start)
     assert error.value.__notes__ == ["recipe[0]['sizing']"]
     assert start == before
@@ -360,7 +369,7 @@ def test_selects_matrix_and_reads_its_effective_scale():
     start = _asymmetric()
     start["demands"]["choice"] = {
         "scale": 2.5,
-        "demands": {"d": _demand("/B/dc", "A/dc", 5)},
+        "demands": {"d": _demand("/B/pop[1]", "A/pop[1]", 5)},
     }
     assert _capacities(
         _size(start, matrix="choice", headroom=1, keep_base=False)[0]
@@ -368,7 +377,7 @@ def test_selects_matrix_and_reads_its_effective_scale():
     with pytest.raises(ValueError, match="unknown demand matrix 'other'"):
         _size(start, matrix="other")
     start["demands"]["choice"] = {
-        "demands": {"d": {**_demand("A/dc", "B/dc", 5), "count": 0}}
+        "demands": {"d": {**_demand("A/pop[1]", "B/pop[1]", 5), "count": 0}}
     }
     with pytest.raises(ValueError, match="demand matrix 'choice' is empty"):
         _size(start, matrix="choice")
@@ -379,7 +388,7 @@ def test_written_model_scale_at_the_whole_demand_boundary(scale, budget):
     start = _asymmetric()
     start["demands"]["default"] = {
         "scale": scale,
-        "demands": {"d": _demand("A/dc", "B/dc", 10)},
+        "demands": {"d": _demand("A/pop[1]", "B/pop[1]", 10)},
     }
     # Ten times the first scale is exactly 1; the second gives 1 + 2 * 10**-16.
     assert _capacities(_size(start, headroom=1, quantum=1, keep_base=False)[0]) == {
@@ -417,7 +426,7 @@ def test_refuses_a_zero_corridor_metric_and_wrong_corridor_role():
     link["metric"] = 0
     with pytest.raises(
         ValueError,
-        match="corridor 'ab': Each corridor must have one positive integer metric",
+        match="link 'ab': Each site link must have one positive integer metric",
     ):
         _size(start)
     link["metric"] = 1
@@ -496,4 +505,67 @@ def test_demand_requires_one_resolved_site_at_each_end():
     with pytest.raises(
         ValueError, match="demand 'default/out' must have one site at each end"
     ):
+        _size(start)
+
+
+def test_sizing_follows_the_nearer_pop_even_with_two_equal_corridors():
+    links = {f"line{i}": _link(f"A/pop[{i}]", f"B/pop[{i}]") for i in (1, 2)}
+    for city in "AB":
+        for i in (1, 2):
+            links[f"{city}{i}"] = _link(
+                f"{city}/dc", f"{city}/pop[{i}]", kind="dc_to_pop", metric=i
+            )
+    start = _document(links, {"d": _demand("A/dc", "B/dc", 100)}, pops=2)
+    start["domains"] = {
+        "wan": {"nodes": "**", "forwarding": {"routing": "shortest_paths"}}
+    }
+    assert _capacities(_size(start, headroom=1, dc_to_pop_factor=0)[0]) == {
+        "A1": 100,
+        "B1": 100,
+        "line1": 100,
+        "A2": 10,
+        "B2": 10,
+        "line2": 10,
+    }
+    start["domains"]["wan"]["forwarding"]["routing"] = "centralized_te"
+    with pytest.raises(ValueError, match="ECMP"):
+        _size(start)
+
+
+def test_disconnected_dc_cannot_borrow_a_route_from_its_pop():
+    start = _document(
+        {"ab": _link("A/pop[1]", "B/pop[1]")},
+        {"d": _demand("A/dc", "B/pop[1]", 1)},
+    )
+    with pytest.raises(ValueError, match="A/dc.*B/pop"):
+        _size(start)
+
+
+def test_sizing_honours_the_load_on_a_transfer_between_pops():
+    start = _document(
+        {
+            "ab": _link("A/pop[1]", "B/pop[1]"),
+            "transfer": _link("A/pop[2]", "A/pop[1]", kind="intra_metro"),
+        },
+        {"out": _demand("A/pop[2]", "B/pop[1]", 120)},
+        pops=2,
+    )
+    start["domains"] = {"label": {"nodes": "**"}}
+    sized, _ = _size(start, headroom=1, intra_metro_factor=0)
+    assert _capacities(sized) == {"ab": 120, "transfer": 120}
+    start["demands"]["default"]["exclude"] = {"links": "transfer"}
+    with pytest.raises(ValueError, match="without path exclusions"):
+        _size(start)
+
+
+@pytest.mark.parametrize(
+    "policy",
+    [{"multipath": False}, {"parallel_edges": False}, {"allocation": "weighted"}],
+)
+def test_sizing_refuses_non_ecmp_shortest_paths(policy):
+    start = _asymmetric()
+    start["domains"] = {
+        "wan": {"nodes": "**", "forwarding": {"routing": "shortest_paths", **policy}}
+    }
+    with pytest.raises(ValueError, match="ECMP"):
         _size(start)

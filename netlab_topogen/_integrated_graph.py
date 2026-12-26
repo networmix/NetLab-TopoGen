@@ -73,6 +73,7 @@ def _contract_degree2_chains(
             path[-1],
             length=sum(parts),
             length_parts=parts,
+            vertices=tuple(path),
             road_weight=sum(step["road_weight"] for step in steps),
             segment_id=segment_id,
         )

@@ -238,12 +238,12 @@ def test_census_writes_shared_highway_segment_once(fork_archives):
     physical = generated_physical(fork_archives[0])
     route_ba = physical["corridor-005-010-0"]["segments"]
     route_ac = physical["corridor-010-030-0"]["segments"]
-    reused = route_ba[1]
+    reused = route_ba[-2]
     assert reused == route_ac[1]
     assert physical[reused] == {
         "ends": ["junction-1", "junction-2"],
         "length": 10,
-        "attrs": {"kind": "segment", "metros": ["metro-a-010", "metro-c-030"]},
+        "attrs": {"kind": "segment", "metros": ["metro-a-010"]},
     }
     assert [
         name
@@ -274,13 +274,14 @@ def test_census_writes_shared_access_once_and_excludes_it_from_highway_pool(
     }
     pool = select(model, {"physical": "**", "match": {"attrs.kind": "segment"}})
     assert sorted(model.physical.effective("length").value.decode(pool.rows)) == [
+        5,
         10,
         10,
-        30,
+        25,
     ]
 
 
-def test_census_marks_carriers_with_an_end_in_a_metro_circle():
+def test_census_marks_only_the_parts_inside_each_circle():
     # Metres in the projected plane. Both circles have a 5 km radius.
     a, b = (0.0, 0.0), (20000.0, 0.0)
     j1, j2, j3, j4, j5 = [
@@ -323,12 +324,15 @@ def test_census_marks_carriers_with_an_end_in_a_metro_circle():
     assert [physical[name]["attrs"].get("metros") for name in long] == [
         [metro_a],
         [metro_a],
-        [metro_a],
+        None,
+        None,
         None,
         [metro_b],
         [metro_b],
     ]
-    assert physical[short[1]]["attrs"]["metros"] == [metro_a, metro_b]
+    assert [
+        (physical[k]["length"], physical[k]["attrs"].get("metros")) for k in short[1:-1]
+    ] == [(3, [metro_a]), (10, None), (2, [metro_b])]
 
     model = build_model({"physical": physical})
     outside = {
@@ -336,9 +340,11 @@ def test_census_marks_carriers_with_an_end_in_a_metro_circle():
         "match": {"attrs.kind": "segment", "attrs.metros": {"exists": False}},
     }
     in_a = {"physical": "**", "match": {"attrs.metros": {"contains": metro_a}}}
-    assert model.physical.address(failure_pool(model, outside).rows) == [long[3]]
+    assert sorted(model.physical.address(failure_pool(model, outside).rows)) == sorted(
+        [*long[2:5], short[2]]
+    )
     assert sorted(model.physical.address(failure_pool(model, in_a).rows)) == sorted(
-        [*long[:3], short[1]]
+        [*long[:2], short[1]]
     )
 
 
@@ -358,7 +364,7 @@ def test_census_scales_access_lengths_and_radii_exactly():
     access, road = physical["corridor-1-2-0"]["segments"]
     assert physical[access]["length"] == 8140
     assert physical["metro-a-1"]["attrs"]["radius"] == 8140
-    assert physical[road]["attrs"]["metros"] == ["metro-a-1", "metro-b-2"]
+    assert physical[road]["attrs"] == {"kind": "segment"}
 
 
 def test_census_lists_every_metro_around_a_carrier_in_name_order(fork_archives):
@@ -369,8 +375,9 @@ def test_census_lists_every_metro_around_a_carrier_in_name_order(fork_archives):
     # a's 43.9 km circle holds every junction and b's centre, 43 km away.
     # Junction y lies exactly on c's 10 km circle. b and c sit on road vertices.
     assert [physical[name]["attrs"]["metros"] for name in route_ba] == [
-        [a, b, c],
-        [a, c],
+        [a, b],
+        [a],
+        [a],
         [a],
     ]
     assert physical[route_ac[-1]]["attrs"]["metros"] == [a, c]
@@ -470,7 +477,11 @@ def test_census_transforms_all_places_together_and_rounds_only_junctions(
         archives, settings={"projection": {"target_crs": "EPSG:3857"}}
     )
     ((xs, ys),) = calls
-    assert sorted(zip(xs, ys, strict=True)) == sorted([a, b, x, y])
+    points = set(zip(xs, ys, strict=True))
+    assert {a, b, x, y} <= points
+    left, right = sorted(points - {a, b, x, y})
+    assert dist(a, left) == pytest.approx(1000)
+    assert dist(b, right) == pytest.approx(1000)
     for name, (east, north) in (("junction-1", x), ("junction-2", y)):
         assert physical[name] == {
             "attrs": {
@@ -630,7 +641,7 @@ def test_census_rescales_settings_and_output_in_model_length_units(
         place["length"]
         for place in metres["physical"].values()
         if place.get("attrs", {}).get("kind") == "access"
-    } == {20}
+    } == {3, 17}
     assert metres["physical"].keys() == km["physical"].keys()
     for name, place in metres["physical"].items():
         expected = deepcopy(km["physical"][name])
@@ -652,14 +663,22 @@ def test_census_rescales_settings_and_output_in_model_length_units(
 @pytest.mark.parametrize(
     ("vertices", "branch", "snap", "km_lengths", "metre_lengths", "total_km", "metric"),
     [
-        ([0, 1860, 10000], True, None, [1.86, 8.14], [1860, 8140], 10, 10),
-        ([0, 330, 890, 1000], False, None, [1], [1000], 1, 1),
+        (
+            [0, 1860, 10000],
+            True,
+            None,
+            [0.02, 0.02, 1.84, 8.12],
+            [20, 20, 1840, 8120],
+            10,
+            10,
+        ),
+        ([0, 330, 890, 1000], False, None, [0.02, 0.02, 0.96], [20, 20, 960], 1, 1),
         (
             [0, 1000.0004],
             False,
             {"km": 0.0000001, "m": 0.0001},
-            [1.0000004],
-            [1000.0004],
+            [0.02, 0.02, 0.9600004],
+            [20, 20, 960.0004],
             Fraction(2500001, 2500000),
             2,
         ),
@@ -746,7 +765,7 @@ def test_census_only_keeps_road_segments_used_by_routes(supply):
         row["length"]
         for row in physical.values()
         if row.get("attrs", {}).get("kind") == "segment"
-    ) == [10, 10]
+    ) == [1, 9, 10]
     assert [name for name, row in physical.items() if "segments" in row] == [
         "corridor-010-030-0"
     ]
@@ -755,6 +774,8 @@ def test_census_only_keeps_road_segments_used_by_routes(supply):
         "metro-c-030",
         "junction-1",
         "junction-2",
+        "boundary-3-1",
+        "boundary-1-1",
     }
 
 
@@ -783,10 +804,11 @@ def test_census_refuses_a_metro_far_from_the_kept_roads(supply):
         supply(places, roads),
         settings={"validation": {"max_metro_highway_distance": 98}},
     )
-    (access,) = (
+    outer, inner = (
         row for row in physical.values() if row.get("attrs", {}).get("kind") == "access"
     )
-    assert access["length"] == 98 and "metro-island-3" in access["ends"]
+    assert outer["length"] == 97 and "metros" not in outer["attrs"]
+    assert inner["length"] == 1 and "metro-island-3" in inner["ends"]
     assert sum("segments" in row for row in physical.values()) == 3
 
 
@@ -913,10 +935,10 @@ def test_census_metro_highway_limit_binds_in_model_units(
         settings=settings
         | {"validation": {"max_metro_highway_distance": 0.05 * scale}},
     )
-    (access,) = (
+    first, second = (
         row for row in physical.values() if row.get("attrs", {}).get("kind") == "access"
     )
-    assert access["length"] == 0.04 * scale
+    assert first["length"] == second["length"] == 0.02 * scale
 
 
 def test_census_default_snap_grid_joins_road_vertices(road_archives):
@@ -930,7 +952,11 @@ def test_census_default_snap_grid_joins_road_vertices(road_archives):
     )
     (corridor,) = (row for row in physical.values() if "segments" in row)
     assert corridor["ends"] == ["metro-a-A", "metro-b-B"]
-    assert [physical[name]["length"] for name in corridor["segments"]] == [0.3]
+    assert [physical[name]["length"] for name in corridor["segments"]] == [
+        0.02,
+        0.26,
+        0.02,
+    ]
 
 
 @pytest.mark.parametrize(
@@ -951,7 +977,11 @@ def test_census_kept_roads_do_not_depend_on_road_vertices(road_archives, east, k
     if kept == "west":
         physical = generated_physical(archives, settings=settings)
         (corridor,) = (row for row in physical.values() if "segments" in row)
-        assert [physical[name]["length"] for name in corridor["segments"]] == [0.3]
+        assert [physical[name]["length"] for name in corridor["segments"]] == [
+            0.02,
+            0.26,
+            0.02,
+        ]
     else:
         with pytest.raises(ValueError, match="km from the nearest node of the largest"):
             generate(archives, settings=settings)
@@ -1005,3 +1035,63 @@ def test_census_radius_reaches_each_generated_cable(fork_archives):
         ("/metro-b-005/pop[1]", "/metro-b-005/pop[2]"): 16,
         ("/metro-c-030/pop[1]", "/metro-c-030/pop[2]"): 32,
     }
+
+
+def test_census_splits_shared_road_along_its_shape_in_both_directions():
+    a, b = (-4000.0, 0.0), (4000.0, 0.0)
+    bend = (0.0, 3000.0)
+    graph = nx.Graph()
+    for end in (a, b):
+        graph.add_edge(end, bend, length=5, road_weight=5_000_000)
+    graph = pipeline._contract_degree2_chains(graph, {a, b})
+    metros = [
+        MetroCluster("1", "a", "a", a, 1),
+        MetroCluster("2", "b", "b", b, 2),
+        MetroCluster("3", "c", "c", bend, 1),
+        MetroCluster("4", "d", "d", (0.0, 0.0), 1),
+    ]
+    physical = _physical(
+        graph,
+        metros,
+        {("1", "2", 0): [(a, b)], ("2", "1", 0): [(b, a)]},
+        "EPSG:5070",
+        units_per_kilometre=1,
+    )
+    route = physical["corridor-1-2-0"]["segments"]
+    assert physical["corridor-2-1-0"]["segments"] == route[::-1]
+    assert [
+        (physical[k]["length"], physical[k]["attrs"].get("metros")) for k in route
+    ] == [
+        (1, ["metro-a-1"]),
+        (3, None),
+        (2, ["metro-c-3"]),
+        (2, None),
+        (2, ["metro-b-2"]),
+    ]
+    build_model({"physical": physical})
+
+
+def test_crossing_overlapping_circles_with_both_ends_outside():
+    a, b = (0.0, 0.0), (10000.0, 0.0)
+    graph = nx.Graph()
+    graph.add_edge(a, b, segment_id="road", length_parts=(10.0,))
+    metros = [
+        MetroCluster("1", "a", "a", a, 0),
+        MetroCluster("2", "b", "b", b, 0),
+        MetroCluster("3", "west", "west", (4000.0, 0.0), 2),
+        MetroCluster("4", "east", "east", (6000.0, 0.0), 2),
+        MetroCluster("5", "tangent", "tangent", (5000.0, 1000.0), 1),
+    ]
+    physical = _physical(
+        graph, metros, {("1", "2", 0): [(a, b)]}, "EPSG:5070", units_per_kilometre=1000
+    )
+    route = physical["corridor-1-2-0"]["segments"]
+    west, east = "metro-west-3", "metro-east-4"
+    assert [physical[k]["length"] for k in route] == [2000] * 5
+    assert [physical[k]["attrs"].get("metros") for k in route] == [
+        None,
+        [west],
+        [east, west],
+        [east],
+        None,
+    ]

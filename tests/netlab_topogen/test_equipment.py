@@ -544,3 +544,18 @@ def test_docs_equipment_example():
     example = page.split("## Equip a wired network", 1)[1]
     source = example.split("```python\n", 1)[1].split("```", 1)[0]
     exec(compile(source, "docs/recipes.md#equip-a-wired-network", "exec"), {})
+
+
+@pytest.mark.parametrize("sockets", [1, 2])
+def test_equipment_checks_installed_optics_against_device_ports(sockets):
+    doc = _wire(1601)
+    doc["components"]["Short"]["attrs.ports"] = sockets
+    platform = doc["components"]["Chassis"]
+    platform["attrs.ports"] = limit = 3 * sockets
+    equipped = _equip(doc, platforms=_PLATFORMS, optics=_OPTICS)
+    assert _inventory(equipped)[("ab/w01 (A/core, B/core)", "A/core")] == ("Short", 3)
+    platform["attrs.ports"] -= 1
+    with pytest.raises(
+        ValueError, match=rf"A/core.*needs {limit} ports.*{limit - 1} available"
+    ):
+        _equip(doc, platforms=_PLATFORMS, optics=_OPTICS)

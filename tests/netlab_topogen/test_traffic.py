@@ -39,6 +39,19 @@ def site_model(names="ABC", points=None, *, projection="EPSG:5070"):
     return model_document(model)
 
 
+def _connect_dcs(start, cities):
+    start["network"]["links"].update(
+        {
+            f"access{c}": {
+                "ends": [f"{c}/dc", f"{c}/pop[1]"],
+                "attrs.kind": "dc_to_pop",
+                "capacity": 1,
+            }
+            for c in cities
+        }
+    )
+
+
 def generate_model(document, dc_power, **kwargs):
     return run(
         [{"traffic": {**DEFAULT, "dc_power": dc_power, **kwargs}}],
@@ -221,6 +234,7 @@ def test_single_pair_decimal_rates_and_sized_budget_agree_across_models(
             "capacity": 1,
         }
     }
+    _connect_dcs(start, "AB")
     document, _ = generate(start, power("AB", 100), model=model, **params)
     # One pair, split symmetrically: 100 * 0.07 is 7, and 100 * 0.93 is 93.
     assert rates(matrix(document)) == {
@@ -268,6 +282,7 @@ def test_rational_gravity_weights_preserve_whole_budgets(powers, rate, alpha, ex
         }
         for a, b in (("A", "B"), ("A", "C"), ("B", "C"))
     }
+    _connect_dcs(start, "ABC")
     document, _ = generate(
         start,
         {f"{site}/dc": mw for site, mw in zip("ABC", powers, strict=True)},
@@ -285,7 +300,9 @@ def test_rational_gravity_weights_preserve_whole_budgets(powers, rate, alpha, ex
     # in the ratio 2:3:6. The fifth roots .2/.3/.5 divide 527 in the ratio
     # 6:10:15.
     assert {
-        name: link["capacity"] for name, link in sized["network"]["links"].items()
+        name: link["capacity"]
+        for name, link in sized["network"]["links"].items()
+        if not name.startswith("access")
     } == dict(zip(("AB", "AC", "BC"), expected, strict=True))
     ab, ac, bc = expected
     assert rates(matrix(document)) == (

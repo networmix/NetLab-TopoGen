@@ -8,7 +8,6 @@ from typing import cast
 from urllib.parse import quote
 
 from netlab_model import (
-    Absent,
     Index,
     Model,
     Refused,
@@ -20,7 +19,7 @@ from netlab_model import (
     select,
 )
 
-from ._equipment import _site_wires
+from ._equipment import _check_fit, _site_wires
 from ._numeric import decimal
 from ._recipe import Step
 from ._sizing import _CORRIDOR
@@ -59,64 +58,6 @@ def _aligned(places: _Ends, ends: _Ends) -> _Ends:
         return _inside(a, b) or _inside(b, a)
 
     return ends if fits(places[0], ends[0]) and fits(places[1], ends[1]) else swapped
-
-
-def _component_limit(declared: object, component: str, field: str) -> int | None:
-    if isinstance(declared, Absent):
-        return None
-    if isinstance(declared, (int, float, Fraction)) and not isinstance(declared, bool):
-        finite = not isinstance(declared, float) or isfinite(declared)
-        if finite and declared >= 0 and declared == int(declared):
-            return int(declared)
-    raise ValueError(
-        f"component {component!r} needs a nonnegative integer attrs.{field}"
-    )
-
-
-def _check_fit(
-    model: Model,
-    generated: Mapping[tuple[int, str], int],
-    layouts: Mapping[str, int],
-) -> None:
-    equipment = installed_equipment(model)
-    platforms = {use.node: use for use in equipment if use.link is None}
-    if not platforms:
-        return
-    components, nodes = model.components, model.nodes
-    budgets = components.effective("attrs.ports").value.decode(range(len(components)))
-    slots = components.effective("attrs.slots").value.decode(range(len(components)))
-    occupied: dict[tuple[int, str], int | Fraction] = dict(generated)
-    for optic in equipment:
-        if optic.link is None or optic.node not in platforms:
-            continue
-        name = components.addresses[optic.component]
-        sockets = _component_limit(budgets[optic.component], name, "ports")
-        end = optic.link, nodes.addresses[optic.node]
-        # A site wire's generated ports and optics use the same sockets.
-        occupied[end] = max(
-            optic.count * (1 if sockets is None else sockets), occupied.get(end, 0)
-        )
-
-    needed: dict[str, Fraction] = defaultdict(Fraction)
-    for (_, device), count in occupied.items():
-        needed[device] += count
-    for node, spec in platforms.items():
-        device = nodes.addresses[node]
-        count = needed[device]
-        platform = components.addresses[spec.component]
-        limits: list[int] = []
-        if (
-            declared := _component_limit(budgets[spec.component], platform, "ports")
-        ) is not None:
-            limits.append(declared)
-        slot_limit = _component_limit(slots[spec.component], platform, "slots")
-        if slot_limit is not None and platform in layouts:
-            limits.append(slot_limit * layouts[platform])
-        if limits and count > (available := min(limits) * spec.count):
-            raise ValueError(
-                f"device {device!r} needs {count} ports, but platform {platform!r} "
-                f"has {available} available"
-            )
 
 
 def _via_paths(model: Model, remove_rows: set[int]) -> dict[_KeyPath, str]:

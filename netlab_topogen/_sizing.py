@@ -1,4 +1,4 @@
-"""Provision plain site links from directed traffic on the metro graph."""
+"""Provision plain site links from directed traffic on the site graph."""
 
 from collections import defaultdict
 from collections.abc import Mapping
@@ -8,7 +8,7 @@ from heapq import heappop, heappush
 from math import ceil, isfinite
 from typing import cast
 
-from netlab_model import Model, build_model, model_document
+from netlab_model import Model, State, build_model, model_document
 
 from ._numeric import decimal
 from ._recipe import Step
@@ -94,12 +94,50 @@ def _site_metros(model: Model) -> tuple[dict[str, str], dict[str, str]]:
     return metros, roles
 
 
-def _demand_rates(model: Model, matrix: str, metros: Mapping[str, str]) -> _Demands:
+def _check_forwarding(model: Model, sites: Mapping[str, str]) -> None:
+    domains = model.domains
+    policies = domains.column("forwarding").decode(range(len(domains)))
+    for row, (name, forwarding) in enumerate(
+        zip(domains.addresses, policies, strict=True)
+    ):
+        members = domains.relation("contains_nodes").targets_at(row)
+        if not any(node in sites for node in model.nodes.address(members)):
+            continue
+        if any(
+            domains.column(field).state[row] == State.STATED
+            for field in ("meshes", "transit", "drain")
+        ) or (
+            isinstance(forwarding, Mapping)
+            and (
+                forwarding["routing"] != "shortest_paths"
+                or forwarding.get("allocation", "equal") != "equal"
+                or not forwarding.get("multipath", True)
+                or not forwarding.get("parallel_edges", True)
+            )
+        ):
+            raise ValueError(
+                f"domain {name!r}: sizing requires plain shortest_paths ECMP. "
+                "For a different policy, set capacities explicitly and check placement."
+            )
+
+
+def _demand_rates(model: Model, matrix: str, sites: Mapping[str, str]) -> _Demands:
     table = model.demands
     rows = range(len(table))
     names = table.address(rows)
     if matrix not in names:
         raise ValueError(f"unknown demand matrix {matrix!r}")
+    exclusions = table.column("exclude")
+    for row, name in enumerate(names):
+        if (
+            name == matrix
+            or name.startswith(matrix + "/")
+            or matrix.startswith(name + "/")
+        ) and exclusions.state[row] == State.STATED:
+            raise ValueError(
+                f"demand {name!r}: sizing requires ECMP without path exclusions. "
+                "Set capacities explicitly and check placement with the exclusions."
+            )
     groups = table.column("is_set").decode(rows)
     rates = table.column("rate").decode(rows)
     scales = table.effective("scale").value.decode(rows)
@@ -111,9 +149,9 @@ def _demand_rates(model: Model, matrix: str, metros: Mapping[str, str]) -> _Dema
             continue
         seen = True
         addresses = [model.nodes.address(end.targets_at(row)) for end in ends]
-        if any(len(side) != 1 or side[0] not in metros for side in addresses):
+        if any(len(side) != 1 or side[0] not in sites for side in addresses):
             raise ValueError(f"demand {name!r} must have one site at each end")
-        a, b = (metros[side[0]] for side in addresses)
+        a, b = (side[0] for side in addresses)
         rate, scale = rates[row], scales[row]
         assert isinstance(rate, (int, float, Fraction))
         assert isinstance(scale, (int, float, Fraction))
@@ -127,7 +165,7 @@ def _demand_rates(model: Model, matrix: str, metros: Mapping[str, str]) -> _Dema
 
 def _loads(graph: _Graph, demands: _Demands) -> dict[tuple[str, str], Fraction]:
     directed: dict[tuple[str, str], Fraction] = defaultdict(Fraction)
-    # Equal splitting is linear, so all rates to one metro share one pass.
+    # Equal splitting is linear, so all rates to one site share one pass.
     for target, sources in demands.items():
         distance = {target: 0}
         queue = [(0, target)]
@@ -144,7 +182,9 @@ def _loads(graph: _Graph, demands: _Demands) -> dict[tuple[str, str], Fraction]:
                     heappush(queue, (candidate, b))
         for source in sources:
             if source not in distance:
-                raise ValueError(f"no corridor route from {source!r} to {target!r}")
+                raise ValueError(
+                    f"no site route from {source!r} to {target!r}. Connect the sites before sizing."
+                )
         inflow: dict[str, Fraction] = defaultdict(Fraction, sources)
         # Positive metrics put each next link lower in the distance order.
         for a in reversed(order[1:]):
@@ -205,6 +245,7 @@ def _size(
     network = cast(dict[str, object], document["network"])
     raw_links = cast(dict[str, dict[str, object]], network.get("links", {}))
     metros, roles = _site_metros(model)
+    _check_forwarding(model, roles)
     links = _rows(model, raw_links, roles)
     graph: _Graph = defaultdict(list)
     for link in links:
@@ -214,22 +255,21 @@ def _size(
             (metros[a] != metros[b]) != (link.kind == _CORRIDOR)
         ):
             raise ValueError(f"link {link.name!r} has invalid ends for {link.kind}")
-        if link.kind != _CORRIDOR:
-            continue
         metric = link.metric
         if not isinstance(metric, int) or metric <= 0:
             raise ValueError(
-                f"corridor {link.name!r}: Each corridor must have one positive integer "
+                f"link {link.name!r}: Each site link must have one positive integer "
                 "metric shared by both directions."
             )
-        graph[metros[a]].append((metros[b], metric, link.name))
-        graph[metros[b]].append((metros[a], metric, link.name))
-    if not graph:
+        graph[a].append((b, metric, link.name))
+        graph[b].append((a, metric, link.name))
+    if not any(link.kind == _CORRIDOR for link in links):
         raise ValueError("no inter-metro corridor links to size")
-    directed = _loads(graph, _demand_rates(model, matrix, metros))
+    directed = _loads(graph, _demand_rates(model, matrix, roles))
 
-    def provision(link: _Link, target: Fraction) -> int:
-        rounded = step * ceil(target / step)
+    def provision(link: _Link, minimum: Fraction = Fraction()) -> int:
+        load = max(directed[link.name, end] for end in link.ends)
+        rounded = step * ceil(max(minimum, margin * load) / step)
         budget = max(_base(link), rounded) if keep_base else rounded
         return _whole(budget, link.name, "budget")
 
@@ -238,10 +278,10 @@ def _size(
     for link in links:
         if link.kind == _CORRIDOR:
             a, b = link.ends
-            peak = max(directed[link.name, metros[a]], directed[link.name, metros[b]])
-            budget = provision(link, margin * peak) if peak else _base(link)
-            if peak:
-                capacity[link.name] = budget
+            if directed[link.name, a] or directed[link.name, b]:
+                budget = capacity[link.name] = provision(link)
+            else:
+                budget = _base(link)
             egress[a] += budget
             egress[b] += budget
     for link in links:
