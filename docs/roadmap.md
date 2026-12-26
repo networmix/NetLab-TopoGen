@@ -46,7 +46,7 @@ available until its row says so.
 | CENSUS-METRO-MARKS | Divide highway segments and access fibres at metro boundaries and list the metros containing each piece (`attrs.metros`), so a failure law can leave metro roads out with an ordinary selector. | CENSUS-GEOGRAPHY | not needed | implemented | [Census recipe](geography.md#generate-geography-from-census-data), [Census tests](../tests/netlab_topogen/test_census_geography.py) |
 | RECIPE-SITES | Generate PoPs and data centres with same-named physical site places inside their tagged metros. | RECIPE-GEOGRAPHY | not needed | implemented | [Sites recipe](recipes.md#generate-sites), [sites tests](../tests/netlab_topogen/test_sites.py) |
 | RECIPE-SITE-LINKS | Connect sites with stable names and positive recipe capacities. Derive integer metrics from metro cable arcs and corridor lengths. | RECIPE-SITES | not needed | implemented | [Site links recipe](recipes.md#connect-sites), [site links tests](../tests/netlab_topogen/test_site_links.py) |
-| RECIPE-TRAFFIC | Generate uniform, gravity or hose demand matrices in model units, or reuse a frozen matrix. Gravity and hose support hard same-metro exclusion. | RECIPE-SITES | not needed | implemented | [Traffic recipe](recipes.md#generate-or-replay-traffic), [traffic tests](../tests/netlab_topogen/test_traffic.py) |
+| RECIPE-TRAFFIC | Generate `uniform`, `gravity` or `random_hose` demand matrices in model units, or reuse a frozen matrix. `gravity` and `random_hose` support hard same-metro exclusion. | RECIPE-SITES | not needed | implemented | [Traffic recipe](recipes.md#generate-or-replay-traffic), [traffic tests](../tests/netlab_topogen/test_traffic.py) |
 | RECIPE-SIZING | Provision plain site links from the selected traffic matrix before wiring. Without an explicit quantum, round fractional requirements up to a whole model unit. | RECIPE-SITE-LINKS, RECIPE-TRAFFIC | not needed | implemented | [Sizing recipe](recipes.md#size-site-links-from-traffic), [sizing tests](../tests/netlab_topogen/test_sizing.py) |
 | RECIPE-AUGMENT | Multiply the capacity of chosen links after sizing and before wiring, keeping their route and metric. Record each raised link with its capacity before and after. | RECIPE-SIZING | not needed | implemented | [Augment recipe](recipes.md#raise-the-capacity-of-chosen-links), [augment tests](../tests/netlab_topogen/test_augment.py) |
 | SITE-BLUEPRINTS | Package the `single_router`, `clos_l16_s4`, `dragonfly_a3_h2_g7`, `dragonfly_custom_g4` and `dc_region` blueprints as a NetLab-Model library. | – | not needed | implemented | [Site blueprints](recipes.md#site-blueprints), [tests](../tests/netlab_topogen/test_site_blueprints.py) |
@@ -63,7 +63,7 @@ Not scheduled. One entry per item: what it is, and why it is not scheduled or wh
 - **Single-route TE sizing**: offer a separate link-sizing setting that sends each demand over one deterministically
   selected cheapest route, with a clear distinction from the current equal split across cheapest next hops; no current
   consumer needs that sizing model.
-- **Cross-Python traffic-volume rounding**: make gravity and hose volume generation identical across supported Python
+- **Cross-Python traffic-volume rounding**: make `gravity` and `random_hose` volume generation identical across supported Python
   versions only if last-bit differences begin to affect a consumer or reproducible artifacts; some builtin sums still
   vary by interpreter, but replacing them solely for byte identity would change existing volumes without a demonstrated
   downstream benefit.

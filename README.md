@@ -21,8 +21,8 @@ NetLab-TopoGen needs Python 3.11 or later.
 python -m pip install netlab-topogen
 ```
 
-Generating geography from US Census data and the gravity and hose traffic
-models need more packages. Install `'netlab-topogen[geography]'` to use them.
+Install `'netlab-topogen[geography]'` to generate geography from US Census
+data or to generate traffic with `gravity` or `random_hose`.
 
 ## Build your first network
 

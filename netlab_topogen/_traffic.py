@@ -52,7 +52,7 @@ class _Gravity:
 
 
 @dataclass(frozen=True, slots=True)
-class _Hose:
+class _RandomHose:
     tilt_exponent: float = 0.0
     beta: float = 1.0
     min_distance: float | None = None
@@ -77,7 +77,7 @@ def _positive_integer(value: object, field: str) -> int:
     return value
 
 
-_Options = TypeVar("_Options", _Gravity, _Hose)
+_Options = TypeVar("_Options", _Gravity, _RandomHose)
 
 
 def _options(cls: type[_Options], data: object, section: str) -> _Options:
@@ -165,7 +165,7 @@ def _projector(
         if error.name != "pyproj":
             raise
         raise ValueError(
-            "gravity and hose require the geography extra: install netlab-topogen[geography]"
+            "gravity and random_hose require the geography extra: install netlab-topogen[geography]"
         ) from None
 
     from ._config import ClusteringConfig, ProjectionConfig
@@ -328,16 +328,16 @@ def _gravity_weights(
     return weights
 
 
-def _fit_hose(values: _Array, margins: _Array) -> _Array:
+def _fit_random_hose(values: _Array, margins: _Array) -> _Array:
     if not np.all(np.isfinite(values)) or not np.all(np.isfinite(margins)):
-        raise ValueError("hose requires finite weights and totals")
+        raise ValueError("random_hose requires finite weights and totals")
     total = math.fsum(margins)
     for _ in range(2000):
         for axis in (1, 0):
             sums = values.sum(axis=axis)
             if np.any((sums == 0) & (margins > 0)):
                 raise ValueError(
-                    "hose support is infeasible: a DC has no eligible peers"
+                    "random_hose support is infeasible: a DC has no eligible peers"
                 )
             factors = np.divide(
                 margins, sums, out=np.zeros_like(margins), where=sums > 0
@@ -349,21 +349,21 @@ def _fit_hose(values: _Array, margins: _Array) -> _Array:
         ):
             return values
     raise ValueError(
-        "hose fitting did not converge; adjust DC totals or retained partners"
+        "random_hose fitting did not converge. Adjust DC totals or retained partners."
     )
 
 
-def _hose_pairs(
+def _random_hose_pairs(
     dcs: list[_DC],
     distances: _Distances,
-    hose: _Hose,
+    random_hose: _RandomHose,
     margins: list[Fraction],
     rng: random.Random,
     keep: set[_Pair] | None = None,
 ) -> _Rates:
     n = len(dcs)
     weights = np.zeros((n, n))
-    beta, tilt_exponent = decimal(hose.beta), decimal(hose.tilt_exponent)
+    beta, tilt_exponent = decimal(random_hose.beta), decimal(random_hose.tilt_exponent)
     largest = max(range(n), key=margins.__getitem__)
     total = sum(margins)
     top = margins[largest]
@@ -371,7 +371,7 @@ def _hose_pairs(
     gap = rest - top
     near_star = 0 < gap <= rest / 10**12
     balanced_metro = None
-    if hose.exclude_same_metro:
+    if random_hose.exclude_same_metro:
         by_metro = defaultdict(Fraction)
         for dc, margin in zip(dcs, margins, strict=True):
             by_metro[dc.place] += margin
@@ -379,7 +379,7 @@ def _hose_pairs(
         twice_largest = 2 * by_metro[metro]
         if twice_largest > total:
             raise ValueError(
-                f"hose margins are infeasible: metro {metro!r} exceeds all other metros combined"
+                f"random_hose margins are infeasible: metro {metro!r} exceeds all other metros combined"
             )
         if twice_largest == total:
             balanced_metro = metro
@@ -388,13 +388,13 @@ def _hose_pairs(
         )
     if gap < 0:
         raise ValueError(
-            "hose margins are infeasible: one DC exceeds all peers combined"
+            "random_hose margins are infeasible: one DC exceeds all peers combined"
         )
     for i, a in enumerate(dcs):
         for j, b in enumerate(dcs):
             if i == j or (keep is not None and (min(i, j), max(i, j)) not in keep):
                 continue
-            if hose.exclude_same_metro and a.place == b.place:
+            if random_hose.exclude_same_metro and a.place == b.place:
                 continue
             if balanced_metro is not None and balanced_metro not in (a.place, b.place):
                 # This metro uses all the sending and receiving capacity outside it.
@@ -411,10 +411,12 @@ def _hose_pairs(
             if peer == largest or not margin:
                 continue
             if weights[largest, peer] <= 0 or weights[peer, largest] <= 0:
-                raise ValueError("hose support is infeasible for the requested margins")
+                raise ValueError(
+                    "random_hose support is infeasible for the requested margins"
+                )
             star[min(largest, peer), max(largest, peer)] = 2 * margin
         return star
-    matrix = _fit_hose(weights, np.array(margins, dtype=float)).tolist()
+    matrix = _fit_random_hose(weights, np.array(margins, dtype=float)).tolist()
     pairs = {}
     for i in range(n):
         for j in range(i + 1, n):
@@ -526,11 +528,11 @@ def _generate(
     rounding: float = 0.0,
     rounding_policy: str = "nearest",
     gravity: dict[str, object] | None = None,
-    hose: dict[str, object] | None = None,
+    random_hose: dict[str, object] | None = None,
     target_crs: str | None = None,
     coordinate_precision: int | None = None,
 ) -> _WrittenDemands:
-    if model not in ("uniform", "gravity", "hose"):
+    if model not in ("uniform", "gravity", "random_hose"):
         raise ValueError(f"unknown traffic model {model!r}")
     if isinstance(seed, bool) or not isinstance(seed, int):
         raise ValueError("seed must be an integer")
@@ -543,16 +545,16 @@ def _generate(
     step = decimal(_number(rounding, "rounding"))
     if rounding_policy not in ("nearest", "ceil", "floor"):
         raise ValueError(f"unknown rounding_policy {rounding_policy!r}")
-    if model != "hose" and samples != 1:
-        raise ValueError("only hose uses samples")
+    if model != "random_hose" and samples != 1:
+        raise ValueError("only random_hose uses samples")
     if (model != "gravity" and gravity is not None) or (
-        model != "hose" and hose is not None
+        model != "random_hose" and random_hose is not None
     ):
         raise ValueError("traffic options must belong to the selected model")
     if model == "uniform" and (step or rounding_policy != "nearest"):
         raise ValueError("uniform does not round pair rates")
     g = _options(_Gravity, {} if gravity is None else gravity, "gravity")
-    h = _options(_Hose, {} if hose is None else hose, "hose")
+    h = _options(_RandomHose, {} if random_hose is None else random_hose, "random_hose")
     shares = _priorities(priority_ratios)
     dcs = _inventory(network, dc_power)
     power = sum((dc.power for dc in dcs), Fraction())
@@ -570,7 +572,7 @@ def _generate(
     project, precision = _projector(target_crs, coordinate_precision)
     if not dcs:
         return {}
-    if model == "hose" and offer == 0:
+    if model == "random_hose" and offer == 0:
         return {}
     dcs = _metro_dcs(network, dcs)
     xy = _coordinates(network, dcs, project, precision)
@@ -598,10 +600,10 @@ def _generate(
     matrices = {}
     for sample in range(1, samples + 1):
         rng = random.Random(seed * 1000003 + sample)
-        pairs = _hose_pairs(dcs, distances, h, margins, rng)
+        pairs = _random_hose_pairs(dcs, distances, h, margins, rng)
         if h.carve_top_k is not None:
             keep = set(_top_pairs(pairs, h.carve_top_k))
-            pairs = _hose_pairs(dcs, distances, h, margins, rng, keep)
+            pairs = _random_hose_pairs(dcs, distances, h, margins, rng, keep)
         name = matrix if samples == 1 else f"{matrix}_{sample}"
         rates = _pair_rates(pairs, offer, shares, step, rounding_policy)
         rows = _matrix(dcs, rates, distances, units_per_kilometre, pair_sets=pair_sets)

@@ -13,6 +13,10 @@ data centres one uncertain growth factor. Misspelt names in equipment maps, whic
 
 ### Changed
 
+- **Traffic recipes**. **BREAKING** In the `traffic` step, change `model: hose`
+  to `model: random_hose` and rename the optional `hose` settings block to
+  `random_hose`. Each sample draws one symmetric matrix. The same seed and
+  settings give the same matrices as before.
 - **Installation**: **BREAKING** Require `netlab-model>=0.5.0,<0.6`. Recipes whose
   model has `mitigation_time`, or another form that NetLab-Model removed, are
   refused. See the

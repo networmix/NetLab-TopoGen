@@ -293,8 +293,8 @@ model's rate unit, so the matrix offers the total power times this number.
 - `uniform` gives every ordered pair of distinct DCs the same rate.
 - `gravity` gives a pair more traffic the more power its DCs have and the
   closer they are.
-- `hose` draws one symmetric matrix per sample. It starts with random weights,
-  fits the outbound and inbound totals of each DC to its power times
+- `random_hose` draws one symmetric matrix per sample. It starts with random
+  weights, fits the inbound and outbound totals of each DC to its power times
   `rate_per_power`, then averages the two directions of each pair. The fit is
   infeasible if one DC needs more than all the others combined or, with pairs
   within a city excluded, one city needs more than all the other cities
@@ -302,8 +302,8 @@ model's rate unit, so the matrix offers the total power times this number.
   the totals at a DC.
 
 A network that carries every sample may still lose traffic under another
-matrix with the same totals. The samples neither cover the whole set allowed
-by the hose limits nor establish the worst load on any link.
+matrix with the same totals. Sampling cannot establish the worst load on a link
+across all matrices allowed by the DC limits.
 
 An integer `seed` is required and makes the random draws repeatable. Draws are
 assigned to the DCs in the order of their addresses in the model, whatever the
@@ -368,24 +368,25 @@ written as a decimal string such as `"0"` or `"2"` without leading zeros, to a
 nonnegative share, and the shares must sum to one. Without it all traffic has
 priority zero.
 
-The other parameters apply to `gravity` and `hose` only. Their options go into
-the parameter of the same name:
+The options below apply only to `gravity` and `random_hose`. Group them
+under the model name. For example, with `model: random_hose`, put
+`tilt_exponent` under `random_hose`.
 
 | Option | Generator | Default | Effect |
 |---|---|---|---|
-| `alpha` | gravity | 1 | Exponent of the power of each DC in the weight of a pair |
-| `beta` | both | 1 | Exponent of the distance by which a weight is divided. Hose uses it only with a positive `tilt_exponent` |
-| `tilt_exponent` | hose | 0 | Multiplies each random starting weight by the distance factor raised to this power, so that a larger value favours near pairs |
-| `jitter_stddev` | gravity | 0 | Sigma of the lognormal factor, with mean 1, drawn for each pair and priority |
-| `max_partners_per_dc` | gravity | all pairs | Keeps a pair only if it is among this many largest pairs of at least one of its DCs |
-| `carve_top_k` | hose | all pairs | Applies the same selection to a first fit, then fits the remaining pairs again |
+| `alpha` | `gravity` | 1 | Exponent of the power of each DC in the weight of a pair |
+| `beta` | both | 1 | Exponent of the distance by which a weight is divided. `random_hose` uses it only with a positive `tilt_exponent` |
+| `tilt_exponent` | `random_hose` | 0 | Multiplies each random starting weight by the distance factor raised to this power, so that a larger value favours near pairs |
+| `jitter_stddev` | `gravity` | 0 | Sigma of the lognormal factor, with mean 1, drawn for each pair and priority |
+| `max_partners_per_dc` | `gravity` | all pairs | Keeps a pair only if it is among this many largest pairs of at least one of its DCs |
+| `carve_top_k` | `random_hose` | all pairs | Applies the same selection to a first fit, then fits the remaining pairs again |
 | `min_distance` | both | 1 km | Distance that a shorter one is raised to, in the model's length unit |
 | `exclude_same_metro` | both | `false` | Leaves out pairs within one city |
 
-With `samples` above 1, `hose` generates that many matrices from separate
+With `samples` above 1, `random_hose` generates that many matrices from separate
 draws, named `<matrix>_1`, `<matrix>_2` and so on.
 
-A positive `rounding` rounds the rates of `gravity` and `hose` to that
+A positive `rounding` rounds the rates of `gravity` and `random_hose` to that
 increment, in the model's rate unit. For each priority the generator rounds
 the combined rate of each pair by `rounding_policy` (`nearest`, the default,
 `ceil` or `floor`). If the rounded rates add up to less than the offered
@@ -395,8 +396,8 @@ directions then share the rate of the pair equally.
 
 ### Distances
 
-`gravity` and `hose` need the `geography` extra. They take the centre of each
-DC from the nearest place that contains its location, or is its location, and
+`gravity` and `random_hose` need the `geography` extra. They take each DC’s
+centre from the nearest place that contains its location, or is its location, and
 has `attrs.kind: metro`, and they project the `attrs.lat` and `attrs.lon` of
 that city into metres. The projection is `EPSG:5070` with coordinates rounded
 to one decimal place, as `geography_from_census` uses by default. If the map
@@ -412,8 +413,8 @@ The distance is the straight line between the projected centres, raised to
 Numeric parameters are read as the decimals you wrote. Sums, products,
 divisions and rounding to increments are exact, as are roots and powers with a
 rational result. The projection, other roots and powers, random draws and the
-iterative fit of `hose` use floating point, and each of their results enters
-the further calculation at its exact binary value. Rates become ordinary model
+iterative fit of `random_hose` use floating point. Each result enters the
+next calculation at its exact binary value. Rates become ordinary model
 numbers only when they are written.
 
 ### Replay a saved matrix

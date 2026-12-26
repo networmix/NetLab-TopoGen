@@ -207,7 +207,7 @@ def test_a_rule_on_the_pairs_draws_one_factor_for_each_pair():
         assert len(set.union(*factors.values())) == 3
 
 
-@pytest.mark.parametrize("model", ["uniform", "gravity", "hose"])
+@pytest.mark.parametrize("model", ["uniform", "gravity", "random_hose"])
 def test_generated_pair_rate_preserves_wide_decimal_recipe_power(model):
     start = site_model("AB", points=((0, 0), (1000, 0)))
     document, _ = generate(start, power("AB", 1e23), model=model)
@@ -215,7 +215,7 @@ def test_generated_pair_rate_preserves_wide_decimal_recipe_power(model):
     assert rates(matrix(document)) == both("A", "B", 10**23)
 
 
-@pytest.mark.parametrize("model", ["uniform", "gravity", "hose"])
+@pytest.mark.parametrize("model", ["uniform", "gravity", "random_hose"])
 @pytest.mark.parametrize(
     ("params", "expected", "budget"),
     [
@@ -250,7 +250,7 @@ def test_single_pair_decimal_rates_and_sized_budget_agree_across_models(
     assert model_document(sized)["network"]["links"]["ab"]["capacity"] == budget
 
 
-@pytest.mark.parametrize("model", ["gravity", "hose"])
+@pytest.mark.parametrize("model", ["gravity", "random_hose"])
 def test_pair_quantum_uses_exact_decimal_steps(model):
     start = site_model("AB", ((0, 0), (1000, 0)))
     document, _ = generate(
@@ -334,7 +334,7 @@ def test_gravity_normalizes_rational_weights_and_exact_binary_jitter(monkeypatch
     )
 
 
-def test_hose_adds_fitted_directions_before_exact_normalization(monkeypatch):
+def test_random_hose_adds_fitted_directions_before_exact_normalization(monkeypatch):
     start = site_model("ABC", ((0, 0), (1000, 0), (2000, 0)))
     module = importlib.import_module("netlab_topogen._traffic")
 
@@ -342,9 +342,12 @@ def test_hose_adds_fitted_directions_before_exact_normalization(monkeypatch):
         assert margins.tolist() == [0.3, 0.35, 0.35]
         return np.array([[0, 0.1, 0.2], [0.2, 0, 0.15], [0.1, 0.25, 0]])
 
-    monkeypatch.setattr(module, "_fit_hose", fitted)
+    monkeypatch.setattr(module, "_fit_random_hose", fitted)
     document, _ = generate(
-        start, {"A/dc": 3, "B/dc": 3.5, "C/dc": 3.5}, model="hose", rate_per_power=1.3
+        start,
+        {"A/dc": 3, "B/dc": 3.5, "C/dc": 3.5},
+        model="random_hose",
+        rate_per_power=1.3,
     )
     # This numerical fit sums nominally to one. The binary values do not.
     # Sum each direction as a fraction before sharing the exact offer of 13.
@@ -358,7 +361,7 @@ def test_hose_adds_fitted_directions_before_exact_normalization(monkeypatch):
     )
 
 
-@pytest.mark.parametrize("model", ["uniform", "gravity", "hose"])
+@pytest.mark.parametrize("model", ["uniform", "gravity", "random_hose"])
 def test_empty_inventory_writes_no_demands(model):
     start = site_model("A")
     del start["network"]["nodes"]["A"]["nodes"]["dc"]
@@ -366,7 +369,7 @@ def test_empty_inventory_writes_no_demands(model):
     assert doc["demands"] == {}
 
 
-@pytest.mark.parametrize("model", ["uniform", "hose"])
+@pytest.mark.parametrize("model", ["uniform", "random_hose"])
 def test_zero_offer_writes_no_demands(model):
     assert generate(site_model("A"), power("A", 0), model=model)[0]["demands"] == {}
 
@@ -449,7 +452,7 @@ def test_gravity_uses_the_census_projection_and_rounding_parameters():
     assert {row["attrs"]["euclidean_distance"] for row in matrix(precise)} == {201}
 
 
-@pytest.mark.parametrize("model", ["gravity", "hose"])
+@pytest.mark.parametrize("model", ["gravity", "random_hose"])
 def test_distance_models_take_the_nearest_enclosing_metro(model):
     start = site_model("AIB", [(0, 0), (100000, 0), (200000, 0)])
     physical = start["physical"]
@@ -541,7 +544,7 @@ def test_minimum_distance_and_same_metro_exclusion():
     }
 
 
-@pytest.mark.parametrize("model", ["gravity", "hose"])
+@pytest.mark.parametrize("model", ["gravity", "random_hose"])
 def test_distance_models_refuse_missing_metro_coordinates(model):
     start = site_model("AB", [(0, 0), (100000, 0)])
     assert len(matrix(generate(start, power("AB"), model=model)[0])) == 2
@@ -560,20 +563,22 @@ def test_traffic_uses_the_sites_metro_selector(monkeypatch):
         generate(start, power("AB"), model="gravity")
 
 
-def test_hose_boundary_star_matches_margins_and_refuses_infeasible():
+def test_random_hose_boundary_star_matches_margins_and_refuses_infeasible():
     start = site_model(points=[(0, 0), (100000, 0), (200000, 0)])
-    doc, _ = generate(start, {"A/dc": 17, "B/dc": 14, "C/dc": 3}, model="hose")
+    doc, _ = generate(start, {"A/dc": 17, "B/dc": 14, "C/dc": 3}, model="random_hose")
     assert rates(matrix(doc)) == both("A", "B", 14) | both("A", "C", 3)
     with pytest.raises(ValueError, match="one DC exceeds all peers combined"):
-        generate(start, {"A/dc": 4, "B/dc": 1, "C/dc": 1}, model="hose")
+        generate(start, {"A/dc": 4, "B/dc": 1, "C/dc": 1}, model="random_hose")
     with pytest.raises(ValueError, match="one DC exceeds all peers combined"):
         generate(
-            start, {"A/dc": 1.0000000000000002, "B/dc": 0.5, "C/dc": 0.5}, model="hose"
+            start,
+            {"A/dc": 1.0000000000000002, "B/dc": 0.5, "C/dc": 0.5},
+            model="random_hose",
         )
 
 
 @pytest.mark.parametrize("tilt", [0, 1])
-def test_hose_excludes_same_metro_and_refuses_infeasible_margins(tilt):
+def test_random_hose_excludes_same_metro_and_refuses_infeasible_margins(tilt):
     start = site_model("AB", [(0, 0), (100000, 0)])
     start["network"]["nodes"]["A"]["nodes"]["second"] = {
         "location": "A",
@@ -584,10 +589,16 @@ def test_hose_excludes_same_metro_and_refuses_infeasible_margins(tilt):
         ValueError, match=r"metro 'A' exceeds all other metros combined"
     ):
         generate(
-            start, {"A/dc": 3, "A/second": 1, "B/dc": 2}, model="hose", hose=options
+            start,
+            {"A/dc": 3, "A/second": 1, "B/dc": 2},
+            model="random_hose",
+            random_hose=options,
         )
     doc, _ = generate(
-        start, {"A/dc": 3, "A/second": 1, "B/dc": 4}, model="hose", hose=options
+        start,
+        {"A/dc": 3, "A/second": 1, "B/dc": 4},
+        model="random_hose",
+        random_hose=options,
     )
     assert rates(matrix(doc)) == both("A", "B", 3) | {
         ("A/second", "B/dc", 0): 1,
@@ -597,41 +608,43 @@ def test_hose_excludes_same_metro_and_refuses_infeasible_margins(tilt):
 
 @pytest.mark.parametrize("tilt", [0, 1])
 @pytest.mark.parametrize("largest", [30, 29.99999999999])
-def test_hose_keeps_the_star_at_and_near_the_margin_boundary(tilt, largest):
+def test_random_hose_keeps_the_star_at_and_near_the_margin_boundary(tilt, largest):
     start = site_model("ABCD")
     for i, name in enumerate("ABCD"):
         start["physical"][name]["attrs"].update(lat=35 + i, lon=-100 + 2 * i)
     offered = power("ABCD", 10) | {"A/dc": largest}
     options = {"tilt_exponent": tilt}
-    baseline, _ = generate(start, offered, model="hose", seed=3, hose=options)
+    baseline, _ = generate(
+        start, offered, model="random_hose", seed=3, random_hose=options
+    )
     excluded, _ = generate(
         start,
         offered,
-        model="hose",
+        model="random_hose",
         seed=3,
-        hose=options | {"exclude_same_metro": True},
+        random_hose=options | {"exclude_same_metro": True},
     )
     each = float((Fraction(str(largest)) + 30) / 6)
     expected = both("A", "B", each) | both("A", "C", each) | both("A", "D", each)
     assert rates(matrix(excluded)) == rates(matrix(baseline)) == expected
 
 
-def test_hose_near_star_ignores_a_zero_margin_dc_in_the_largest_metro():
+def test_random_hose_near_star_ignores_a_zero_margin_dc_in_the_largest_metro():
     start = site_model("ABCD", [(0, 0), (100000, 0), (200000, 0), (300000, 0)])
     start["network"]["nodes"]["A"]["nodes"]["idle"] = {
         "location": "A",
         "attrs": {"role": "dc"},
     }
     offered = power("ABCD", 10) | {"A/dc": 29.99999999999, "A/idle": 0}
-    baseline, _ = generate(start, offered, model="hose")
+    baseline, _ = generate(start, offered, model="random_hose")
     excluded, _ = generate(
-        start, offered, model="hose", hose={"exclude_same_metro": True}
+        start, offered, model="random_hose", random_hose={"exclude_same_metro": True}
     )
     assert rates(matrix(excluded)) == rates(matrix(baseline))
 
 
 @pytest.mark.parametrize("tilt", [0, 1])
-def test_hose_fits_a_balanced_metro_near_the_single_dc_boundary(tilt):
+def test_random_hose_fits_a_balanced_metro_near_the_single_dc_boundary(tilt):
     metros = {"a": "A", "b": "M", "c": "M", "d": "D"}
     start = {
         "physical": {
@@ -649,9 +662,9 @@ def test_hose_fits_a_balanced_metro_near_the_single_dc_boundary(tilt):
     document, _ = generate(
         start,
         offered,
-        model="hose",
+        model="random_hose",
         seed=1,
-        hose={"exclude_same_metro": True, "tilt_exponent": tilt},
+        random_hose={"exclude_same_metro": True, "tilt_exponent": tilt},
     )
     rows = matrix(document)
     assert len(rows) == 8
@@ -672,14 +685,16 @@ def test_hose_fits_a_balanced_metro_near_the_single_dc_boundary(tilt):
         )
 
 
-def test_hose_same_metro_exclusion_can_fit_a_small_peer_at_the_margin_boundary():
+def test_random_hose_same_metro_exclusion_can_fit_a_small_peer_at_the_margin_boundary():
     start = site_model("ABC", [(0, 0), (100000, 0), (200000, 0)])
     start["network"]["nodes"]["A"]["nodes"]["second"] = {
         "location": "A",
         "attrs": {"role": "dc"},
     }
     offered = {"A/dc": 9.999999999999, "A/second": 1e-12, "B/dc": 5, "C/dc": 5}
-    doc, _ = generate(start, offered, model="hose", hose={"exclude_same_metro": True})
+    doc, _ = generate(
+        start, offered, model="random_hose", random_hose={"exclude_same_metro": True}
+    )
     rows = matrix(doc)
     assert len(rows) == 8
     for dc, rate in offered.items():
@@ -688,14 +703,16 @@ def test_hose_same_metro_exclusion_can_fit_a_small_peer_at_the_margin_boundary()
         )
 
 
-def test_hose_never_fits_same_metro_pairs_with_room_on_other_peers():
+def test_random_hose_never_fits_same_metro_pairs_with_room_on_other_peers():
     start = site_model("ABC", [(0, 0), (100000, 0), (200000, 0)])
     start["network"]["nodes"]["A"]["nodes"]["second"] = {
         "location": "A",
         "attrs": {"role": "dc"},
     }
     offered = {"A/dc": 2, "A/second": 2, "B/dc": 4, "C/dc": 4}
-    doc, _ = generate(start, offered, model="hose", hose={"exclude_same_metro": True})
+    doc, _ = generate(
+        start, offered, model="random_hose", random_hose={"exclude_same_metro": True}
+    )
     rows = matrix(doc)
     assert len(rows) == 10
     for row in rows:
@@ -706,7 +723,7 @@ def test_hose_never_fits_same_metro_pairs_with_room_on_other_peers():
         )
 
 
-@pytest.mark.parametrize("model", ["gravity", "hose"])
+@pytest.mark.parametrize("model", ["gravity", "random_hose"])
 @pytest.mark.parametrize("alias", [False, True])
 def test_distance_and_rounding_use_model_units(model, alias):
     start = site_model("AB", [(0, 0), (100050, 0)])
@@ -732,9 +749,9 @@ def test_distance_and_rounding_use_model_units(model, alias):
         assert {row["attrs"]["euclidean_distance"] for row in matrix(doc)} == {distance}
 
 
-def test_hose_seeded_samples_are_repeatable_symmetric_and_keep_margins():
+def test_random_hose_seeded_samples_are_repeatable_symmetric_and_keep_margins():
     start = site_model("ABCD", [(0, 0), (100000, 0), (200000, 0), (300000, 0)])
-    args = {"model": "hose", "samples": 2, "matrix": "sample"}
+    args = {"model": "random_hose", "samples": 2, "matrix": "sample"}
     given, _ = generate(start, power("ABCD", 30), **args)
     assert given == generate(start, power("ABCD", 30), **args)[0]
     other, _ = generate(start, power("ABCD", 30), **args, seed=12)
@@ -765,18 +782,18 @@ def test_gravity_jitter_seed_changes_rates_not_total():
 
 
 @pytest.mark.parametrize("seed", [11, 12])
-def test_three_equal_dc_margins_fix_every_directed_hose_demand(seed):
+def test_three_equal_dc_margins_fix_every_directed_random_hose_demand(seed):
     # Three symmetric margins of 150 W * 200 units/W fix each direction to 15000.
     names = "ABC"
     start = site_model(names, [(0, 0), (300000, 0), (600000, 0)])
     document, _ = generate(
         start,
         power(names, 150),
-        model="hose",
+        model="random_hose",
         seed=seed,
         rate_per_power=200,
         rounding=100,
-        hose={
+        random_hose={
             "tilt_exponent": 0.5,
             "beta": 1.0,
             "min_distance": 200,
@@ -815,13 +832,13 @@ SEEDED_DRAWS = {
         ("BD", 340, 0.39697532460617413, 1.7002601320081148),
         ("CD", 256, 1.2440712340568527, 2.3781826307374985),
     ),
-    ("hose", 11): (
+    ("random_hose", 11): (
         ("AB", 100, 3.252574138401768, 9.757722415205304),
         ("AD", 415, 4.247425863634815, 12.742277590904445),
         ("BC", 105, 4.247425861598232, 12.742277584794696),
         ("CD", 256, 3.252574136365186, 9.757722409095557),
     ),
-    ("hose", 12): (
+    ("random_hose", 12): (
         ("AB", 100, 5.334954127868779, 16.004862383606337),
         ("AD", 415, 2.1650458706743514, 6.495137612023054),
         ("BC", 105, 2.1650458721312207, 6.495137616393662),
@@ -837,7 +854,7 @@ def test_seeded_weighting_uses_address_order(model, seed):
     params = (
         {"gravity": {"beta": 2.0, "max_partners_per_dc": 2, "jitter_stddev": 0.2}}
         if model == "gravity"
-        else {"hose": {"tilt_exponent": 0.5, "beta": 2.0, "carve_top_k": 2}}
+        else {"random_hose": {"tilt_exponent": 0.5, "beta": 2.0, "carve_top_k": 2}}
     )
     params.update(model=model, seed=seed, priority_ratios={"0": 0.25, "2": 0.75})
     first, _ = generate(start, power(names, 30), **params)
@@ -879,7 +896,7 @@ def test_seeded_weighting_uses_address_order(model, seed):
         ({"priority_ratios": {"0": 0.5}}, ValueError, "sum to 1"),
         ({"pair_sets": 1}, ValueError, "pair_sets must be a boolean"),
         (
-            {"model": "hose", "samples": 0},
+            {"model": "random_hose", "samples": 0},
             ValueError,
             "samples must be a positive integer",
         ),
@@ -889,7 +906,7 @@ def test_seeded_weighting_uses_address_order(model, seed):
             "positive number",
         ),
         (
-            {"model": "hose", "hose": {"exclude_same_metro": 1}},
+            {"model": "random_hose", "random_hose": {"exclude_same_metro": 1}},
             ValueError,
             "must be a boolean",
         ),
@@ -1242,7 +1259,7 @@ with TemporaryDirectory() as directory:
     file = Path(directory) / "matrix.yaml"
     file.write_text(write_model(uniform), encoding="utf-8")
     assert model_document(generate(file=file)) == model_document(uniform)
-for model in ("gravity", "hose"):
+for model in ("gravity", "random_hose"):
     try:
         generate(model=model, **params)
     except ValueError as exc:
@@ -1250,7 +1267,7 @@ for model in ("gravity", "hose"):
     else:
         raise AssertionError(model)
 guard.block_projection = False
-for model in ("gravity", "hose"):
+for model in ("gravity", "random_hose"):
     document = model_document(generate(model=model, **params))
     rows = document["demands"]["default"]["demands"].values()
     assert len(rows) == 2 and {row["rate"] for row in rows} == {1}
