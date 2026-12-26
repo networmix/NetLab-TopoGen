@@ -254,6 +254,8 @@ assert model.physical.address(select(model, in_b).rows) == ["yb"]
 ```
 
 Reading a saved geography preserves its declarations. Regenerate the map
-from the Census archives to get the boundary cuts. If you combine adjacent
-pieces yourself, keep every change in `attrs.metros`. Copying the first
-piece’s list onto a longer road can exclude the entire road from cuts.
+from the Census archives to get the boundary cuts. A failure rate per
+segment gives more failures along a road split into more segments. Use a
+rate per unit of length if exposure should follow distance. If you combine
+adjacent pieces yourself, keep every change in `attrs.metros`. Copying the
+first piece’s list onto a longer road can exclude the entire road from cuts.

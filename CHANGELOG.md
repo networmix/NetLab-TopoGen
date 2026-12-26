@@ -31,9 +31,11 @@ data centres one uncertain growth factor. Misspelt names in equipment maps, whic
 ### Fixed
 
 - **Site capacity**. `sizing` follows shortest paths through individual PoPs
-  and data centres. A second PoP no longer gets half the load just because it
-  serves the same city. Local links cover their own load even when the
-  configured factors are small. See [the ECMP requirements](docs/recipes.md#size-site-links-from-traffic).
+  and data centres, respecting each domain’s transit policy. A second PoP
+  no longer gets half the load just because it serves the same city. Local
+  links cover their own load even when the configured factors are small.
+  If traffic takes a link that the step cannot size, it names the link and
+  stops. See [the ECMP requirements](docs/recipes.md#size-site-links-from-traffic).
 - **Platform size**. `equipment` refuses a device whose installed optics
   exceed its declared port count, even in a recipe that ends before `ports`.
 - **City roads**. Census generation divides shared roads and access fibres at

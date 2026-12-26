@@ -512,13 +512,22 @@ The step has these requirements of its input:
 - The matrix contains at least one demand, and each demand resolves to one
   site at each end. A positive demand needs a route between those sites,
   even within one city.
-- The model has at least one link between cities. Every site link has one
-  positive integer metric for both directions.
-- With no routing policy, sizing assumes shortest-path ECMP. If you declare
-  forwarding on the sites, use `routing: shortest_paths` with equal shares,
-  multipath and parallel edges. Sizing refuses meshes, transit restrictions,
-  drains and path exclusions on the selected traffic. For other policies,
-  set capacities explicitly and check them with a placement question.
+- The model has at least one link between cities. Every routing metric is a
+  positive integer. A corridor has one metric for both directions. Within
+  a city each direction can have its own metric.
+- Without a forwarding policy, sizing assumes shortest-path ECMP. A source
+  domain can use `shortest_paths` with equal shares, multipath and parallel
+  edges. A single domain covering every router can also use `open_r`. In
+  its settled state each link costs the larger of its two metrics and needs
+  both directions. A drain policy alone leaves the healthy routes unchanged.
+- For each pair, a router can carry traffic if it belongs to no routing
+  domain or if one of its domains contains either endpoint or allows
+  `transit`. Sizing uses the shortest paths through these routers, including
+  paths through nodes outside the sites. If any of those paths needs a link
+  that sizing cannot provision, the step names the link and stops.
+- Sizing refuses meshes in source domains and path exclusions on the
+  selected traffic. For these or other forwarding policies, set capacities
+  explicitly and check them with a placement question.
 - Each site link is a named link of its own under the top-level
   `network.links`. Counted links, links declared inside a node and
   declarations that expand to several site links are refused, as is a plain
@@ -768,10 +777,12 @@ written decimals.
 If a platform declares `attrs.ports`, the installed optics must fit that
 many sockets per platform. An optic takes one socket unless it declares
 its own `attrs.ports`. The check includes default optics and optics inside
-the site. If the device runs out of sockets, choose a larger platform or
-wire the site with more devices. Without a declared limit the step cannot
-verify the socket budget. The [ports step](#place-ports-and-line-cards)
-also checks the circuits and the layout of line cards.
+the site. A wire end without optics contributes no sockets to this check.
+If you assign only platforms and no optics are installed, `equipment`
+cannot check port demand. Use the [ports step](#place-ports-and-line-cards)
+to check circuits and line card layouts. Both steps need a declared limit
+to detect a shortage. If the device runs out of sockets, choose a larger
+platform or wire the site with more devices.
 
 A wire with zero capacity in both directions gets no optics and adds no cost
 for them. If such a wire still has an optic once all rules of the model have

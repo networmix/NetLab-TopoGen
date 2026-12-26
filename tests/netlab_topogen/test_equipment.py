@@ -559,3 +559,10 @@ def test_equipment_checks_installed_optics_against_device_ports(sockets):
         ValueError, match=rf"A/core.*needs {limit} ports.*{limit - 1} available"
     ):
         _equip(doc, platforms=_PLATFORMS, optics=_OPTICS)
+
+
+def test_equipment_does_not_read_slots_without_a_card_layout():
+    doc = _wire(800)
+    doc["components"]["Chassis"]["attrs.slots"] = "8+2"
+    equipped = _equip(doc, platforms=_PLATFORMS, optics=_OPTICS)
+    assert _inventory(equipped)[("ab/w01 (A/core, B/core)", "A/core")] == ("Short", 1)

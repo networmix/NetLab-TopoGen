@@ -144,7 +144,7 @@ def test_corridor_metric_must_be_one_positive_integer_for_both_directions():
     with pytest.raises(ValueError) as error:
         _size(start)
     assert str(error.value) == (
-        "link 'ab': Each site link must have one positive integer metric "
+        "link 'ab': Each corridor must have one positive integer metric "
         "shared by both directions."
     )
 
@@ -327,7 +327,7 @@ def test_local_links_use_each_pops_sized_egress_including_unused_corridors():
 
 def test_holders_and_their_children_are_not_sized():
     start = _asymmetric()
-    wire = _link("A/pop[1]", "B/pop[1]", base=1600)
+    wire = _link("A/pop[1]", "B/pop[1]", base=1600, metric=2)
     holder = {
         "ends": ["A", "B"],
         "attrs": {"kind": "inter_metro_corridor"},
@@ -343,6 +343,9 @@ def test_holders_and_their_children_are_not_sized():
         "holder/w1": 1600,
         "holder/w2": 1600,
     }
+    wire["metric"] = 1
+    with pytest.raises(ValueError, match="holder/w1.*explicitly"):
+        _size(start)
     document["network"]["links"]["holder"]["capacity"] = 3200
     with pytest.raises(Refused, match="A holder writes no capacity"):
         build_model(document)
@@ -426,7 +429,7 @@ def test_refuses_a_zero_corridor_metric_and_wrong_corridor_role():
     link["metric"] = 0
     with pytest.raises(
         ValueError,
-        match="link 'ab': Each site link must have one positive integer metric",
+        match="link 'ab': Each corridor must have one positive integer metric",
     ):
         _size(start)
     link["metric"] = 1
@@ -569,3 +572,116 @@ def test_sizing_refuses_non_ecmp_shortest_paths(policy):
     }
     with pytest.raises(ValueError, match="ECMP"):
         _size(start)
+
+
+@pytest.mark.parametrize("transit", [None, False, True])
+def test_transit_depends_on_both_endpoints_of_each_demand(transit):
+    start = _document(
+        {
+            "ab": _link("A/pop[1]", "B/pop[1]"),
+            "bc": _link("B/pop[1]", "C/pop[1]"),
+            "ac": _link("A/pop[1]", "C/pop[1]", metric=3),
+            "access": _link("B/dc", "B/pop[1]", kind="dc_to_pop"),
+        },
+        {
+            "through": _demand("A/pop[1]", "C/pop[1]", 1000),
+            "from_b": _demand("B/dc", "C/pop[1]", 50),
+            "to_b": _demand("A/pop[1]", "B/dc", 30),
+        },
+        metros="ABC",
+    )
+    start["domains"] = {
+        city: {"nodes": f"{city}/**", "forwarding": {"routing": "shortest_paths"}}
+        for city in "ABC"
+    }
+    if transit is not None:
+        start["domains"]["B"]["transit"] = transit
+    sized, _ = _size(start, headroom=1, dc_to_pop_factor=0)
+    assert _capacities(sized) == {
+        "ab": 1030 if transit else 30,
+        "bc": 1050 if transit else 50,
+        "ac": 10 if transit else 1000,
+        "access": 50,
+    }
+
+
+@pytest.mark.parametrize(
+    "policy",
+    [
+        {"drain": {"soft": {"metric": 1000}, "hard": "exclude"}},
+        {"transit": True},
+        {"forwarding": {"routing": "open_r", "admission": "none"}},
+    ],
+)
+def test_healthy_ecmp_accepts_equivalent_domain_settings(policy):
+    start = _asymmetric()
+    start["domains"] = {
+        "wan": {"nodes": "**", "forwarding": {"routing": "shortest_paths"}, **policy}
+    }
+    assert _capacities(_size(start)[0]) == {"ab": 3250}
+
+
+@pytest.mark.parametrize("metric", [2, 3])
+def test_refuse_an_unsized_link_on_any_used_shortest_path(metric):
+    start = _asymmetric()
+    network = start["network"]
+    network["nodes"]["ix"] = {}
+    links = network["links"]
+    links["ab"]["metric"] = metric
+    links["ax"] = {"ends": ["A/pop[1]", "ix"], "capacity": 10}
+    assert _capacities(_size(start)[0])["ab"] == 3250
+    links["bx"] = {"ends": ["B/pop[1]", "ix"], "capacity": 10, "metric": 3}
+    assert _capacities(_size(start)[0])["ab"] == 3250
+    links["bx"]["metric"] = 1
+    with pytest.raises(ValueError, match="bx.*A/pop.*explicitly"):
+        _size(start)
+
+
+def test_open_r_uses_the_larger_metric_and_requires_both_directions():
+    start = _asymmetric()
+    network = start["network"]
+    network["nodes"]["ix"] = {}
+    links = network["links"]
+    links["ab"]["metric"] = 3
+    links["ax"] = {"ends": ["A/pop[1]", "ix"], "capacity": 10}
+    links["bx"] = {
+        "ends": ["B/pop[1]", "ix"],
+        "capacity": 10,
+        "metric": {"B/pop[1]": 5, "ix": 1},
+    }
+    start["domains"] = {
+        "wan": {"nodes": "**", "forwarding": {"routing": "open_r", "admission": "none"}}
+    }
+    assert _capacities(_size(start)[0])["ab"] == 3250
+    links["bx"]["metric"] = 1
+    links["bx"]["capacity"] = {"B/pop[1]": 0, "ix": 10}
+    assert _capacities(_size(start)[0])["ab"] == 3250
+    start["domains"]["wan"]["forwarding"] = {"routing": "shortest_paths"}
+    with pytest.raises(ValueError, match="ax.*explicitly"):
+        _size(start)
+
+
+def test_local_metrics_are_read_from_the_sending_end():
+    links = {f"line{i}": _link(f"A/pop[{i}]", f"B/pop[{i}]") for i in (1, 2)}
+    for city in "AB":
+        for i in (1, 2):
+            dc, pop = f"{city}/dc", f"{city}/pop[{i}]"
+            links[f"{city}{i}"] = _link(
+                dc,
+                pop,
+                kind="dc_to_pop",
+                metric={dc: i, pop: 3 - i} if city == "A" else 1,
+            )
+    start = _document(
+        links,
+        {"out": _demand("A/dc", "B/dc", 100), "back": _demand("B/dc", "A/dc", 50)},
+        pops=2,
+    )
+    assert _capacities(_size(start, headroom=1, dc_to_pop_factor=0)[0]) == {
+        "A1": 100,
+        "B1": 100,
+        "line1": 100,
+        "A2": 50,
+        "B2": 50,
+        "line2": 50,
+    }

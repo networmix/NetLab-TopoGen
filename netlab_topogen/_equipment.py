@@ -204,9 +204,10 @@ def _check_fit(
             declared := _component_limit(budgets[spec.component], platform, "ports")
         ) is not None:
             limits.append(declared)
-        slot_limit = _component_limit(slots[spec.component], platform, "slots")
-        if slot_limit is not None and platform in layouts:
-            limits.append(slot_limit * layouts[platform])
+        if platform in layouts:
+            slot_limit = _component_limit(slots[spec.component], platform, "slots")
+            if slot_limit is not None:
+                limits.append(slot_limit * layouts[platform])
         if limits and count > (available := min(limits) * spec.count):
             raise ValueError(
                 f"device {device!r} needs {count} ports, but platform {platform!r} "
