@@ -75,8 +75,12 @@ class Step:
     def _file_parameters(self, parameters: _Parameters) -> tuple[str, ...]:
         return self.files
 
-    def _option_names(self) -> tuple[str, ...] | None:
-        """The model is passed positionally. An open step checks its own keys."""
+    def option_names(self) -> tuple[str, ...] | None:
+        """Return the option names checked before running this step.
+
+        None means no fixed list is declared. This describes top-level names.
+        The step checks which combinations and values it accepts.
+        """
         try:
             parameters = signature(self.function).parameters.values()
         except (TypeError, ValueError):
@@ -93,7 +97,7 @@ class Step:
 
     def check_options(self, name: str, parameters: _Parameters) -> None:
         """Check option names before binding values or reading input files."""
-        options = self._option_names()
+        options = self.option_names()
         if options is None:
             return
         for key in parameters:
@@ -123,7 +127,7 @@ class _ModelFileStep(Step):
 
 
 class _AddStep(Step):
-    def _option_names(self) -> tuple[str, ...]:
+    def option_names(self) -> tuple[str, ...]:
         return (*self.files, *MODEL_SECTIONS)
 
     def _file_argument(self, path: str | Path, data: bytes) -> Document:

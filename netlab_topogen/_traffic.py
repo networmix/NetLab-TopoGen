@@ -675,7 +675,7 @@ def _traffic(model: Model, /, *, file: Model | None = None, **parameters) -> Mod
 
 
 class _TrafficStep(_ModelFileStep):
-    def _option_names(self) -> tuple[str, ...]:
+    def option_names(self) -> tuple[str, ...]:
         return (*self.files, *tuple(signature(_generate).parameters)[1:])
 
     def _file_parameters(self, parameters: Mapping[str, object]) -> tuple[str, ...]:

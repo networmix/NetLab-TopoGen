@@ -163,3 +163,11 @@ file gives none. Each `MissingMeasurement` in `LinkList.missing` gives the
 input line of an absent capacity or coordinate pair. Complete missing capacities
 before building the model. An invalid row raises `LinkImportError` with its
 input line.
+
+Omit `format` to detect the format and read the selected name from
+`LinkList.format`. Each group in `LinkList.places` gives the sorted names of
+its nodes and their spherical center as `(latitude, longitude)`. Nodes at most
+`near_km` apart by great-circle distance join the same group. The default is
+30 km. If A is near B and B is near C, all three join the same group. Nodes
+without coordinates appear in `missing`. A group whose mean direction
+vanishes has no center.

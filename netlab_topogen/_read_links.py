@@ -15,10 +15,14 @@ from typing import Any
 
 from netlab_model._grammar import valid_name
 
+from ._link_places import PlaceGroup, group_places
+
 _NUMBER = re.compile(r"[+-]?(?:[0-9]+(?:\.[0-9]*)?|\.[0-9]+)(?:[eE][+-]?[0-9]+)?")
 _GML = re.compile(
     r'\s+|#[^\n]*|"[^"]*"|[\[\]]|[A-Za-z][A-Za-z0-9_]*|' + _NUMBER.pattern
 )
+_FIRST_RECORD = re.compile(r"(?m)^[ \t]*[^ \t\r\n#]")
+_LIST_DELIMITER = re.compile(r""""(?:[^"\\]|\\.|"")*"|'[^']*'|\\.|[,#\r\n]""")
 
 
 class LinkImportError(ValueError):
@@ -45,6 +49,8 @@ class LinkList:
 
     document: dict[str, Any]
     missing: tuple[MissingMeasurement, ...]
+    format: str | None = None
+    places: tuple[PlaceGroup, ...] = ()
 
 
 def _number(text: str, line: int, field: str) -> Fraction:
@@ -173,6 +179,36 @@ def _gml_tokens(text: str) -> Iterator[tuple[int, str]]:
         position = match.end()
 
 
+def _detect_format(text: str) -> str:
+    tokens = _gml_tokens(text)
+    depth = 0
+    try:
+        for _, key in tokens:
+            if key == "]" and depth:
+                depth -= 1
+                continue
+            if not key[0].isascii() or not key[0].isalpha():
+                break
+            _, value = next(tokens, (1, ""))
+            if value == "[":
+                if key == "graph" and depth == 0:
+                    return "gml"
+                depth += 1
+            elif not (value.startswith('"') or _NUMBER.fullmatch(value)):
+                break
+    except LinkImportError:
+        pass
+    first = _FIRST_RECORD.search(text)
+    if first is not None:
+        for match in _LIST_DELIMITER.finditer(text, first.start()):
+            token = match[0]
+            if token in {"\n", "\r", "#"}:
+                break
+            if token == ",":
+                return "csv"
+    return "text"
+
+
 def _gml_graph(text: str) -> list[tuple[int, str, Any]]:
     tokens = iter(_gml_tokens(text))
     stack: list[tuple[int, str, list]] = [(1, "", [])]
@@ -268,18 +304,24 @@ def _gml_records(text: str):
 def read_links(
     data: bytes | str,
     *,
-    format: str,
+    format: str | None = None,
     places: Mapping[str, tuple[int | float, int | float]] | None = None,
+    near_km: float = 30,
 ) -> LinkList:
-    """Read CSV, text or GML into a model draft and list its missing facts.
+    """Read CSV, text or GML into a draft with missing facts and nearby places.
 
+    Omit *format* to detect it from the input.
     Link rows give two ends and an optional rate in Gb/s. GML `LinkSpeedRaw`
     is in bits per second. Text and CSV also accept an explicit node row
     with latitude and longitude. `places` may supply a position by exact
     node name where the input gives none.
+
+    Two positioned nodes at most *near_km* apart by great-circle distance
+    join the same group. Groups are connected components, so A and C can
+    join through B. Each group gives the mean direction of its nodes on the
+    sphere and is ordered by its first node name. Nodes without coordinates
+    appear in the missing facts and are left out of the groups.
     """
-    if format not in {"csv", "text", "gml"}:
-        raise ValueError(f"Unknown link list format {format!r}")
     if isinstance(data, bytes):
         try:
             data = data.decode("utf-8-sig")
@@ -287,6 +329,12 @@ def read_links(
             raise LinkImportError(
                 data.count(b"\n", 0, error.start) + 1, "expected UTF-8"
             ) from error
+    else:
+        data = data.removeprefix("\ufeff")
+    if format is None:
+        format = _detect_format(data)
+    elif format not in ("csv", "text", "gml"):
+        raise ValueError(f"Unknown link list format {format!r}")
     nodes: dict[str, dict] = {}
     links: dict[str, dict] = {}
     first: dict[str, int] = {}
@@ -334,7 +382,14 @@ def read_links(
             missing.append(
                 MissingMeasurement("nodes", name, "coordinates", first[name])
             )
+    coordinates = {
+        name: (node["attrs"]["lat"], node["attrs"]["lon"])
+        for name, node in nodes.items()
+        if "attrs" in node
+    }
     return LinkList(
         {"network": {"nodes": nodes, "links": links}, "units": {"rate": "Gb/s"}},
         tuple(missing),
+        format,
+        group_places(coordinates, near_km),
     )

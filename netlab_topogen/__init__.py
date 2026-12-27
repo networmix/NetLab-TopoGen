@@ -5,6 +5,7 @@ from ._augment import augment as augment
 from ._census import geography_from_census as geography_from_census
 from ._equipment import equipment as equipment
 from ._geography import geography as geography
+from ._link_places import PlaceGroup as PlaceGroup
 from ._ports import ports as ports
 from ._read_links import LinkImportError as LinkImportError
 from ._read_links import LinkList as LinkList
@@ -47,6 +48,7 @@ __all__ = [
     "LinkList",
     "MissingMeasurement",
     "Origins",
+    "PlaceGroup",
     "RecipePosition",
     "Step",
     "StepRecord",

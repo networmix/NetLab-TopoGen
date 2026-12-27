@@ -65,7 +65,10 @@ data centres one uncertain growth factor. Misspelt names in equipment maps, whic
   `geography_from_census` joins neighbouring road segments up to a length. Lengths,
   cities and all places with coordinates stay. Failure laws that depend on the number
   of segments change, and so do rules that select segments by their length. See [join road segments](docs/geography.md#join-road-segments).
-- Read CSV, text and undirected GML link lists with line-numbered errors and a list of missing measurements.
+- Detect and read CSV, text and undirected GML link lists with line-numbered
+  errors and missing measurements. The reader groups positioned nodes by
+  great-circle distance and gives each group's spherical center.
+- `Step.option_names()` lists the top-level names checked by a recipe step.
 
 - **Even division over PoPs**: `split_over_pops: even` in `sizing` divides the
   traffic of a city equally over its PoPs with equally long routes between cities,

@@ -180,6 +180,7 @@ def test_public_recipe_exports_after_cli_and_geography_imports():
         "LinkList",
         "MissingMeasurement",
         "Origins",
+        "PlaceGroup",
         "RecipePosition",
         "Step",
         "StepRecord",
@@ -1151,6 +1152,8 @@ def test_unknown_option_names_the_registered_step_and_its_parameters():
         pytest.fail("invalid options reached the step")
 
     steps = {"keep": Step(keep), "copies": Step(custom)}
+    assert steps["copies"].option_names() == ("count", "label")
+    assert Step(lambda model, **options: model).option_names() is None
     with pytest.raises(TypeError) as error:
         run([{"keep": {"any": 1}}, {"copies": {"cout": 2}}], steps=steps)
     assert (
