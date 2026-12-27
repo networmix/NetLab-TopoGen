@@ -58,6 +58,8 @@ data centres one uncertain growth factor. Misspelt names in equipment maps, whic
   `geography_from_census` joins neighbouring road segments up to a length. Lengths,
   cities and all places with coordinates stay. Failure laws that depend on the number
   of segments change, and so do rules that select segments by their length. See [join road segments](docs/geography.md#join-road-segments).
+- Read CSV, text and undirected GML link lists with line-numbered errors and a list of missing measurements.
+
 - **More capacity on chosen links**: the step `augment` multiplies the capacity of
   links between `sizing` and `wiring`. Its record lists each raised link with its
   capacity before and after. See

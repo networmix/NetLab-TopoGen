@@ -1,0 +1,336 @@
+"""Read network link lists without supplying missing measurements."""
+
+from __future__ import annotations
+
+import csv
+import html
+import io
+import re
+import shlex
+from collections.abc import Iterator, Mapping
+from dataclasses import dataclass
+from fractions import Fraction
+from math import isfinite
+from typing import Any
+
+from netlab_model._grammar import valid_name
+
+_NUMBER = re.compile(r"[+-]?(?:[0-9]+(?:\.[0-9]*)?|\.[0-9]+)(?:[eE][+-]?[0-9]+)?")
+_GML = re.compile(
+    r'\s+|#[^\n]*|"[^"]*"|[\[\]]|[A-Za-z][A-Za-z0-9_]*|' + _NUMBER.pattern
+)
+
+
+class LinkImportError(ValueError):
+    """An invalid field or record, with its one-based input line."""
+
+    def __init__(self, line: int, message: str) -> None:
+        self.line = line
+        super().__init__(f"Line {line}: {message}")
+
+
+@dataclass(frozen=True, slots=True)
+class MissingLinkFact:
+    """A missing measurement on a node or link of the imported model."""
+
+    kind: str
+    address: str
+    field: str
+    line: int
+
+
+@dataclass(frozen=True, slots=True)
+class Imported:
+    """A model draft and the measurements its source did not give."""
+
+    document: dict[str, Any]
+    missing: tuple[MissingLinkFact, ...]
+
+
+def _number(text: str, line: int, field: str) -> Fraction:
+    if len(text) > 400 or not _NUMBER.fullmatch(text):
+        raise LinkImportError(line, f"{field} must be a decimal number")
+    approx = float(text)
+    if not isfinite(approx):
+        raise LinkImportError(line, f"{field} must be finite")
+    if not approx:
+        mantissa = text.lower().partition("e")[0]
+        if any(c in "123456789" for c in mantissa):
+            raise LinkImportError(line, f"{field} is too small to represent")
+        return Fraction(0)
+    return Fraction(text)
+
+
+def _coordinates(lat: str, lon: str, line: int) -> tuple[Fraction, Fraction]:
+    a = _number(lat, line, "latitude")
+    b = _number(lon, line, "longitude")
+    if not (-90 <= a <= 90 and -180 <= b <= 180):
+        raise LinkImportError(line, "latitude or longitude is out of range")
+    return a, b
+
+
+def _scalar(value: Fraction, line: int) -> int | float:
+    if value.denominator == 1:
+        return value.numerator
+    number = float(value)
+    if Fraction(repr(number)) != value:
+        raise LinkImportError(
+            line, "capacity cannot be represented exactly as a model number"
+        )
+    return number
+
+
+def _node_name(name: str, line: int) -> str:
+    if not name.isprintable() or not valid_name(name):
+        raise LinkImportError(line, f"{name!r} is not a model node name")
+    return name
+
+
+def _csv_rows(text: str) -> Iterator[tuple[int, list[str], int | None]]:
+    reader = csv.reader(io.StringIO(text, newline=""), strict=True)
+    first = True
+    width = None
+    while True:
+        line = reader.line_num + 1
+        try:
+            row = [value.strip() for value in next(reader)]
+        except StopIteration:
+            return
+        except csv.Error as error:
+            raise LinkImportError(line, str(error)) from error
+        if not any(row) or row[0].startswith("#"):
+            continue
+        if first:
+            first = False
+            header = [value.lower() for value in row]
+            if header in (["source", "target"], ["source", "target", "capacity"]):
+                width = len(header)
+                continue
+        yield line, row, width
+
+
+def _text_rows(text: str) -> Iterator[tuple[int, list[str], None]]:
+    for line, source in enumerate(text.splitlines(), 1):
+        try:
+            row = shlex.split(source, comments=True)
+        except ValueError as error:
+            raise LinkImportError(line, str(error)) from error
+        if row:
+            yield line, row, None
+
+
+def _records(text: str, format: str):
+    rows = _csv_rows(text) if format == "csv" else _text_rows(text)
+    for line, row, width in rows:
+        if width is not None and len(row) > width:
+            raise LinkImportError(line, "more columns than the CSV header")
+        if width is None and row[0] == "node":
+            if len(row) != 4:
+                raise LinkImportError(line, "expected node NAME LAT LON")
+            yield line, row[1], _coordinates(row[2], row[3], line), None
+            continue
+        explicit = width is None and row[0] == "link"
+        if explicit:
+            row = row[1:]
+        if (
+            format == "text"
+            and len(row) >= 3
+            and row[1] in {"-", "->", "<->", "--", "–"}
+        ):
+            row = [row[0], *row[2:]]
+            explicit = True
+        if len(row) not in (2, 3):
+            raise LinkImportError(line, "expected two ends and an optional capacity")
+        a, b, *capacity = row
+        if (
+            not explicit
+            and format == "text"
+            and capacity
+            and _NUMBER.fullmatch(b)
+            and _NUMBER.fullmatch(capacity[0])
+        ):
+            raise LinkImportError(
+                line, "ambiguous row, write node NAME LAT LON or link A B CAPACITY"
+            )
+        rate = (
+            _number(capacity[0], line, "capacity") if capacity and capacity[0] else None
+        )
+        yield line, a, b, rate
+
+
+def _gml_tokens(text: str) -> Iterator[tuple[int, str]]:
+    position, line = 0, 1
+    while position < len(text):
+        match = _GML.match(text, position)
+        if match is None:
+            raise LinkImportError(
+                line, f"invalid GML at {text[position : position + 20]!r}"
+            )
+        token = match[0]
+        if not (token[0].isspace() or token.startswith("#")):
+            yield line, token
+        line += token.count("\n")
+        position = match.end()
+
+
+def _gml_graph(text: str) -> list[tuple[int, str, Any]]:
+    tokens = iter(_gml_tokens(text))
+    stack: list[tuple[int, str, list]] = [(1, "", [])]
+    for line, key in tokens:
+        if key == "]" and len(stack) > 1:
+            line, key, values = stack.pop()
+            stack[-1][2].append((line, key, values))
+            continue
+        if not key[0].isascii() or not key[0].isalpha():
+            raise LinkImportError(line, "expected a GML attribute name")
+        at, value = next(tokens, (line, ""))
+        if value == "[":
+            stack.append((line, key, []))
+        elif value.startswith('"') or _NUMBER.fullmatch(value):
+            stack[-1][2].append(
+                (
+                    line,
+                    key,
+                    html.unescape(value[1:-1]) if value.startswith('"') else value,
+                )
+            )
+        else:
+            raise LinkImportError(at, f"expected a value for {key}")
+    if len(stack) != 1:
+        raise LinkImportError(stack[-1][0], "unclosed GML list")
+    graphs = [(line, value) for line, key, value in stack[0][2] if key == "graph"]
+    if len(graphs) != 1 or not isinstance(graphs[0][1], list):
+        raise LinkImportError(1, "expected one GML graph")
+    return graphs[0][1]
+
+
+def _gml_records(text: str):
+    graph = _gml_graph(text)
+    nodes: dict[str, str] = {}
+    labels: set[str] = set()
+    edges: list[tuple[int, dict]] = []
+    for line, key, body in graph:
+        if key == "directed" and body != "0":
+            raise LinkImportError(
+                line, "a directed GML graph cannot be read as two-way links"
+            )
+        if key not in {"node", "edge"}:
+            continue
+        if not isinstance(body, list):
+            raise LinkImportError(line, f"expected a list for {key}")
+        values = {}
+        places = {}
+        for at, name, value in body:
+            name = name.lower()
+            if name in {
+                "id",
+                "label",
+                "latitude",
+                "longitude",
+                "source",
+                "target",
+                "linkspeedraw",
+            }:
+                if name in values or not isinstance(value, str):
+                    raise LinkImportError(at, f"expected one scalar {name}")
+                values[name] = value
+                places[name] = at
+        if key == "edge":
+            speed = values.pop("linkspeedraw", None)
+            if speed is not None:
+                at = places["linkspeedraw"]
+                rate = _number(speed, at, "LinkSpeedRaw") / 10**9
+                if rate < 0:
+                    raise LinkImportError(at, "capacity must be nonnegative")
+                values["capacity"] = _scalar(rate, at)
+            edges.append((line, values))
+            continue
+        identifier = values.get("id")
+        if identifier is None or identifier in nodes:
+            raise LinkImportError(line, "expected a unique node id")
+        label = values.get("label", identifier)
+        _node_name(label, line)
+        if label in labels:
+            raise LinkImportError(line, f"duplicate node label {label!r}")
+        labels.add(label)
+        nodes[identifier] = label
+        lat, lon = values.get("latitude"), values.get("longitude")
+        if (lat is None) != (lon is None):
+            raise LinkImportError(line, "latitude and longitude must be given together")
+        yield line, label, _coordinates(lat, lon, line) if lat is not None else (), None
+    for line, edge in edges:
+        if edge.get("source") not in nodes or edge.get("target") not in nodes:
+            raise LinkImportError(line, "edge names an unknown or missing node id")
+        yield line, nodes[edge["source"]], nodes[edge["target"]], edge.get("capacity")
+
+
+def read_links(
+    data: bytes | str,
+    *,
+    format: str,
+    places: Mapping[str, tuple[int | float, int | float]] | None = None,
+) -> Imported:
+    """Read CSV, text or GML into a model draft and list its missing facts.
+
+    Link rows give two ends and an optional rate in Gb/s. GML `LinkSpeedRaw`
+    is in bits per second. Text and CSV also accept an explicit node row
+    with latitude and longitude. `places` may supply a position by exact
+    node name where the input gives none.
+    """
+    if format not in {"csv", "text", "gml"}:
+        raise ValueError(f"Unknown link list format {format!r}")
+    if isinstance(data, bytes):
+        try:
+            data = data.decode("utf-8-sig")
+        except UnicodeDecodeError as error:
+            raise LinkImportError(
+                data.count(b"\n", 0, error.start) + 1, "expected UTF-8"
+            ) from error
+    nodes: dict[str, dict] = {}
+    links: dict[str, dict] = {}
+    first: dict[str, int] = {}
+    missing: list[MissingLinkFact] = []
+    rows = _gml_records(data) if format == "gml" else _records(data, format)
+    for line, a, endpoint, rate in rows:
+        _node_name(a, line)
+        first.setdefault(a, line)
+        node = nodes.setdefault(a, {})
+        if isinstance(endpoint, tuple):
+            if endpoint:
+                if "attrs" in node:
+                    raise LinkImportError(
+                        line, f"coordinates for {a!r} are stated twice"
+                    )
+                lat, lon = endpoint
+                node["attrs"] = {"lat": float(lat), "lon": float(lon)}
+            continue
+        b = _node_name(endpoint, line)
+        if a == b:
+            raise LinkImportError(line, "a link must have two distinct ends")
+        first.setdefault(b, line)
+        nodes.setdefault(b, {})
+        name = f"link-{len(links) + 1}"
+        link: dict = {"ends": [a, b]}
+        if rate is None:
+            missing.append(MissingLinkFact("links", name, "capacity", line))
+        elif rate < 0:
+            raise LinkImportError(line, "capacity must be nonnegative")
+        else:
+            link["capacity"] = (
+                _scalar(rate, line) if isinstance(rate, Fraction) else rate
+            )
+        links[name] = link
+    if not links:
+        raise LinkImportError(1, "no links in the input")
+    for name, node in nodes.items():
+        if "attrs" in node:
+            continue
+        if places is not None and name in places:
+            lat, lon = _coordinates(*map(str, places[name]), first[name])
+            node["attrs"] = {"lat": float(lat), "lon": float(lon)}
+        else:
+            missing.append(MissingLinkFact("nodes", name, "coordinates", first[name]))
+    return Imported(
+        {"network": {"nodes": nodes, "links": links}, "units": {"rate": "Gb/s"}},
+        tuple(missing),
+    )
