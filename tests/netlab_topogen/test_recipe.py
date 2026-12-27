@@ -176,9 +176,9 @@ def test_public_recipe_exports_after_cli_and_geography_imports():
     scope = {}
     exec("from netlab_topogen import *", scope)
     assert set(scope) - {"__builtins__"} == {
-        "Imported",
         "LinkImportError",
-        "MissingLinkFact",
+        "LinkList",
+        "MissingMeasurement",
         "Origins",
         "RecipePosition",
         "Step",
