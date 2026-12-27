@@ -14,6 +14,7 @@ import geopandas as gpd
 import networkx as nx
 import pytest
 from netlab_model import (
+    Refused,
     ask,
     build_model,
     failure_pool,
@@ -1129,9 +1130,13 @@ def _metro(name, point, radius=0):
     return name, name, point, radius
 
 
-def _ground(physical):
-    """The length of each corridor in each set of cities, and its delay in ms."""
+def _ground(physical, longer_than=0):
+    """The length of each corridor in each set of cities, and its delay in ms.
+
+    Segments up to a length have twice the delay per kilometre.
+    """
     ground = {}
+    lengths = [row["length"] for row in physical.values() if "length" in row]
     for name, row in physical.items():
         if "segments" not in row:
             continue
@@ -1161,10 +1166,18 @@ def _ground(physical):
                 "questions": {"q": {"type": "placement", "demands": "d"}},
                 "rules": [
                     {
-                        "physical": "**",
-                        "match": {"attrs.kind": "segment"},
-                        "set": {"delay_per_length": 0.005},
+                        "physical": {
+                            "physical": "**",
+                            "match": {"attrs.kind": "segment"},
+                        },
+                        "match": {"length": {sign: longer_than}},
+                        "set": {"delay_per_length": delay},
                     }
+                    for sign, delay, found in (
+                        (">", 0.005, max(lengths) > longer_than),
+                        ("<=", 0.01, min(lengths) <= longer_than),
+                    )
+                    if found
                 ],
             }
         )
@@ -1194,6 +1207,16 @@ def test_joined_segments_keep_length_delay_cities_and_shape():
     joined = _road_map([main, side], metros, routes, max_joined_length=Fraction(100))
 
     assert _ground(joined) == _ground(separate)
+    # A rule can tell joined parts apart by length, and then the delay changes.
+    delay = "corridor-1-2-0", "delay"
+    assert (
+        _ground(joined, longer_than=1)[delay] != _ground(separate, longer_than=1)[delay]
+    )
+    # Other than that, only names and ends differ.
+    for row in separate.values():
+        if "length" in row:
+            assert row.keys() == {"ends", "length", "attrs"}
+            assert row["attrs"].keys() <= {"kind", "metros"}
     assert _ground(joined)["corridor-1-2-0", ("metro-m-4",)] == 4
     assert _places(joined) == _places(separate)
     # Every place with coordinates is still on the road, so a map shows the bend.
@@ -1267,8 +1290,29 @@ LINKS = (("ab", 2), ("ac", 3))
         # One cut per 10 km in 100 s, repaired in 100 s: a segment of L km is
         # down with the chance L / (10 + L). 1 - (10/11)**2 * 10/12 for A-B.
         ({"probability": "steady_state"}, ("113/363", "2/7"), ("2/7", "2/7")),
+        # A pool that tells the parts of A-B apart: 2 of 6 km, then 4 of 8.
+        (
+            {
+                "any": 1,
+                "weight_by": "length",
+                "physical": {"physical": "**", "match": {"attrs.kind": "segment"}},
+                "match": {"length": {">": 1}},
+            },
+            ("1/3", "2/3"),
+            ("1/2", "1/2"),
+        ),
+        # Three cuts on two joined segments.
+        ({"any": 3}, ("1", "3/4"), None),
     ],
-    ids=["one-by-length", "one", "two-by-length", "independent", "steady-state"],
+    ids=[
+        "one-by-length",
+        "one",
+        "two-by-length",
+        "independent",
+        "steady-state",
+        "part-of-the-road",
+        "too-few",
+    ],
 )
 def test_joining_changes_every_law_that_counts_segments(law, separate, joined):
     ab, ac = _line(0, 1, 2, 4), _line(0, -4)
@@ -1325,7 +1369,11 @@ def test_joining_changes_every_law_that_counts_segments(law, separate, joined):
         return tuple(lost.values())
 
     assert chances() == tuple(map(Fraction, separate))
-    assert chances(max_joined_length=Fraction(4)) == tuple(map(Fraction, joined))
+    if joined is None:
+        with pytest.raises(Refused, match="any"):
+            chances(max_joined_length=Fraction(4))
+    else:
+        assert chances(max_joined_length=Fraction(4)) == tuple(map(Fraction, joined))
 
 
 @pytest.mark.parametrize(("unit", "scale"), [("km", 1), ("m", 1000)])

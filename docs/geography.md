@@ -236,15 +236,25 @@ its name.
 
 Joining keeps the following:
 
-- the length of every corridor, up to the rounding of a sum to a stored number,
-  and with it a delay that follows from `delay_per_length`
+- the length of every corridor, up to the rounding of a sum to a stored number
 - the length of a corridor in every city, because only segments with the same
   `attrs.metros` are joined
+- the delay of a corridor, if all segments that were joined have the same
+  `delay_per_length`
 - all places with coordinates, so a map shows the same roads
 - the corridors that a cut takes down: all corridors on a joined segment use
   the whole of it
 
-It changes failure laws that depend on the number of segments. For a corridor
+The segments that are joined have the same attributes. They differ only in
+their names, their ends and their length. A rule or a failure set that tells
+them apart by one of these can therefore give another result on the joined
+map. For example, a selection of the segments longer than 3 km contains no part
+of a road with segments of 1, 2 and 3 km, but it contains the joined segment of
+6 km. If a rule sets `delay_per_length` on such a selection, the delay changes
+too. Select segments by `attrs.kind` or `attrs.metros` to treat the parts of a
+road alike.
+
+Joining changes failure laws that depend on the number of segments. For a corridor
 of 4 km in segments of 1, 1 and 2 km, beside another corridor with one segment
 of 4 km:
 
@@ -254,11 +264,13 @@ of 4 km:
 | `any: 1` | 3/4 | 1/2 |
 | `probability: 0.1` | 0.271 | 0.1 |
 
-Only one cut drawn in proportion to length keeps its chances. The others change
-as follows:
+Only one cut drawn in proportion to length keeps its chances, and only if the
+failure set contains either all segments that were joined into one or none of
+them. The other laws change as follows:
 
 - With `any: 2` or more, two cuts can fall on separate segments of one road,
-  but not on the same joined segment. More different roads are cut.
+  but not on the same joined segment. More different roads are cut. If fewer
+  segments than `any` asks for remain, the model is refused.
 - With `probability`, a corridor of fewer segments fails less often.
 - With a `mean` in `time_to_failure`, fewer segments give fewer failures. With
   a `rate` per length, the expected number of cuts stays the same while the road
