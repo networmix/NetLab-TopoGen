@@ -3,9 +3,10 @@
 from __future__ import annotations
 
 import json
-from collections.abc import Mapping
+from collections.abc import Collection, Iterable, Mapping
 from fractions import Fraction
 from functools import lru_cache
+from hashlib import blake2b
 from importlib.resources import files
 from itertools import pairwise
 from math import sqrt
@@ -54,6 +55,7 @@ def _settings_validator() -> Validator:
 
 
 _Point = tuple[float, float]
+_Edge = tuple[_Point, _Point]
 _Circle = tuple[str, _Point, float]
 _Piece = tuple[_Point, Fraction, list[str]]
 
@@ -110,6 +112,54 @@ def _pieces(
     return result
 
 
+def _joined(
+    used: Iterable[_Edge],
+    roads: Mapping[_Edge, tuple[Fraction, list[str]]],
+    located: Collection[_Point],
+    limit: Fraction,
+) -> list[list[_Edge]]:
+    """Find the runs of two or more road edges that become one segment.
+
+    `roads` gives the length and the metros of each edge that may be joined.
+    Edges join at a point without coordinates. Such a point is no fork and no
+    centre, so every corridor that takes one of its two edges takes the other.
+    A run is as long as `limit` allows and lists its edges in travel order.
+    """
+    neighbours: dict[_Point, list[_Edge]] = {}
+    for edge in used:
+        for point in edge:
+            neighbours.setdefault(point, []).append(edge)
+    joints = {
+        point
+        for point, edges in neighbours.items()
+        if point not in located
+        and all(edge in roads for edge in edges)
+        and roads[edges[0]][1] == roads[edges[1]][1]
+    }
+    runs: list[list[_Edge]] = []
+    walked: set[_Edge] = set()
+    for edge in sorted(roads):
+        for start in edge:
+            if edge in walked or start in joints:
+                continue
+            step, point, total = edge, start, Fraction()
+            runs.append([])
+            while True:
+                walked.add(step)
+                length = roads[step][0]
+                if runs[-1] and total + length > limit:
+                    runs.append([])
+                    total = Fraction()
+                total += length
+                end = step[1] if step[0] == point else step[0]
+                runs[-1].append((point, end))
+                if end not in joints:
+                    break
+                first, second = neighbours[end]
+                step, point = (second if first == step else first), end
+    return [run for run in runs if len(run) > 1]
+
+
 def _physical(
     graph: nx.Graph,
     metros: list[MetroCluster],
@@ -117,6 +167,7 @@ def _physical(
     projection: str,
     *,
     units_per_kilometre: int,
+    max_joined_length: Fraction | None = None,
 ) -> dict[str, object]:
     from pyproj import Transformer
 
@@ -179,6 +230,18 @@ def _physical(
                 "radius": float(radius * units_per_kilometre),
             }
         }
+    run_of: dict[_Edge, list[_Edge]] = {}
+    joints = set()
+    if max_joined_length is not None:
+        roads = {
+            edge: pieces[0][1:]
+            for edge, pieces in divided.items()
+            if len(pieces) == 1 and "segment_id" in graph.edges[edge]
+        }
+        for run in _joined(used_edges, roads, located, max_joined_length):
+            joints.update(end for _, end in run[:-1])
+            run_of.update(((min(u, v), max(u, v)), run) for u, v in run)
+    # Joining removes junctions and renames none.
     names = {point: f"junction-{i}" for i, point in enumerate(junctions, start=1)}
     places.update(names)
     # Model reads runs of equal shape together, so the located places come first.
@@ -186,10 +249,32 @@ def _physical(
         if point in located:
             lon, lat = written[point]
             physical[names[point]] = {"attrs": {"lat": lat, "lon": lon}}
-    physical.update((names[point], {}) for point in junctions if point not in located)
+    physical.update(
+        (names[point], {})
+        for point in junctions
+        if point not in located and point not in joints
+    )
 
     carriers = {}
     for i, (u, v) in enumerate(sorted(used_edges), start=1):
+        if (u, v) in carriers:
+            continue
+        if run := run_of.get((u, v)):
+            joined = sorted(graph.edges[edge]["segment_id"] for edge in run)
+            digest = blake2b("+".join(joined).encode(), digest_size=12).hexdigest()
+            name = f"segment-{digest}"
+            length = sum(divided[min(edge), max(edge)][0][1] for edge in run)
+            attrs = {"kind": "segment"}
+            if inside := divided[u, v][0][2]:
+                attrs["metros"] = inside
+            physical[name] = {
+                "ends": [places[run[0][0]], places[run[-1][1]]],
+                "length": float(length * units_per_kilometre),
+                "attrs": attrs,
+            }
+            for a, b in run:
+                carriers[a, b] = carriers[b, a] = [name]
+            continue
         edge = graph[u][v]
         if edge.get("edge_type") == "metro_anchor":
             kind, stem = "access", f"access-{i}"
@@ -222,7 +307,10 @@ def _physical(
     for (a, b, i), path in sorted(paths.items()):
         physical[f"corridor-{a}-{b}-{i}"] = {
             "ends": [metro_names[a], metro_names[b]],
-            "segments": [name for u, v in path for name in carriers[u, v]],
+            # Consecutive edges of a route can lie on one joined segment.
+            "segments": list(
+                dict.fromkeys(name for u, v in path for name in carriers[u, v])
+            ),
         }
     return physical
 
@@ -261,7 +349,7 @@ def _generate_geography(
         for section, fields in (
             ("clustering", ("max_uac_radius",)),
             ("highway_processing", ("snap_precision",)),
-            ("corridors", ("max_edge", "max_corridor_distance")),
+            ("corridors", ("max_edge", "max_corridor_distance", "max_joined_length")),
             ("validation", ("max_metro_highway_distance",)),
         ):
             lengths = options.get(section, {})
@@ -307,6 +395,7 @@ def _generate_geography(
             routes,
             projection.target_crs,
             units_per_kilometre=units_per_kilometre,
+            max_joined_length=corridors.max_joined_length,
         )
     except ModuleNotFoundError as error:
         if error.name not in {

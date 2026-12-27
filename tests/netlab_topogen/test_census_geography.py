@@ -5,6 +5,7 @@ import sys
 from copy import deepcopy
 from fractions import Fraction
 from hashlib import sha256
+from itertools import pairwise
 from math import atan, degrees, dist, sinh
 from pathlib import Path
 from zipfile import ZipFile
@@ -12,7 +13,15 @@ from zipfile import ZipFile
 import geopandas as gpd
 import networkx as nx
 import pytest
-from netlab_model import build_model, failure_pool, model_document, select, write_model
+from netlab_model import (
+    Refused,
+    ask,
+    build_model,
+    failure_pool,
+    model_document,
+    select,
+    write_model,
+)
 from shapely.geometry import LineString, box
 
 from netlab_topogen import _integrated_graph as pipeline
@@ -1095,3 +1104,308 @@ def test_crossing_overlapping_circles_with_both_ends_outside():
         [east],
         None,
     ]
+
+
+def _road_map(roads, metros, routes, **options):
+    """Write the map of roads given as lists of points, one kilometre each 1000 m."""
+    graph = nx.Graph()
+    for road in roads:
+        for u, v in pairwise(road):
+            number = str(graph.number_of_edges())
+            graph.add_edge(u, v, segment_id=number, length_parts=(dist(u, v) / 1e3,))
+    clusters = [MetroCluster(str(i), *metro) for i, metro in enumerate(metros, 1)]
+    paths = {
+        (str(a), str(b), 0): list(pairwise(route)) for (a, b), route in routes.items()
+    }
+    return _physical(
+        graph, clusters, paths, "EPSG:5070", units_per_kilometre=1, **options
+    )
+
+
+def _line(*xs, y=0.0):
+    return [(1000.0 * x, y) for x in xs]
+
+
+def _metro(name, point, radius=0):
+    return name, name, point, radius
+
+
+def _ground(physical, longer_than=0):
+    """The length of each corridor in each set of cities, and its delay in ms.
+
+    Segments up to a length have twice the delay per kilometre.
+    """
+    ground = {}
+    lengths = [row["length"] for row in physical.values() if "length" in row]
+    for name, row in physical.items():
+        if "segments" not in row:
+            continue
+        place, end = row["ends"]
+        for part in row["segments"]:
+            segment = physical[part]
+            assert place in segment["ends"]
+            (place,) = set(segment["ends"]) - {place}
+            key = name, tuple(segment["attrs"].get("metros", ()))
+            ground[key] = ground.get(key, 0) + segment["length"]
+        assert place == end
+        linked = build_model(
+            {
+                "units": {"time": "ms"},
+                "physical": physical,
+                "network": {
+                    "nodes": {
+                        node: {"location": at}
+                        for node, at in zip("AB", row["ends"], strict=True)
+                    },
+                    "links": {"w": {"ends": ["A", "B"], "via": name, "capacity": 1}},
+                },
+                "domains": {
+                    "net": {"nodes": "**", "forwarding": {"routing": "shortest_paths"}}
+                },
+                "demands": {"d": {"source": "A", "destination": "B", "rate": 1}},
+                "questions": {"q": {"type": "placement", "demands": "d"}},
+                "rules": [
+                    {
+                        "physical": {
+                            "physical": "**",
+                            "match": {"attrs.kind": "segment"},
+                        },
+                        "match": {"length": {sign: longer_than}},
+                        "set": {"delay_per_length": delay},
+                    }
+                    for sign, delay, found in (
+                        (">", 0.005, max(lengths) > longer_than),
+                        ("<=", 0.01, min(lengths) <= longer_than),
+                    )
+                    if found
+                ],
+            }
+        )
+        delay = ask(linked, "q").network.require_delay()
+        ground[name, "delay"] = delay.from_a.value_at(0), delay.from_b.value_at(0)
+    return ground
+
+
+def _places(physical):
+    return {name: row for name, row in physical.items() if row and "ends" not in row}
+
+
+def test_joined_segments_keep_length_delay_cities_and_shape():
+    # One road goes 12 km east. City M covers 3 to 7 km, and a second road to
+    # C leaves at 9 km. The road to C has a bend of 3 km at (9, 3).
+    main = _line(0, 1, 2, 4, 5, 6, 8, 9, 10, 11, 12)
+    side = [(9000.0, 0.0), (9000.0, 1000.0), (9000.0, 3000.0)]
+    side += [(8000.0, 3000.0), (6000.0, 3000.0)]
+    metros = [
+        _metro("a", main[0]),
+        _metro("b", main[-1]),
+        _metro("c", side[-1]),
+        _metro("m", (5000.0, 0.0), 2),
+    ]
+    routes = {(1, 2): main, (3, 1): side[::-1] + main[:7][::-1]}
+    separate = _road_map([main, side], metros, routes)
+    joined = _road_map([main, side], metros, routes, max_joined_length=Fraction(100))
+
+    assert _ground(joined) == _ground(separate)
+    # A rule can tell joined parts apart by length, and then the delay changes.
+    delay = "corridor-1-2-0", "delay"
+    assert (
+        _ground(joined, longer_than=1)[delay] != _ground(separate, longer_than=1)[delay]
+    )
+    # Other than that, only names and ends differ.
+    for row in separate.values():
+        if "length" in row:
+            assert row.keys() == {"ends", "length", "attrs"}
+            assert row["attrs"].keys() <= {"kind", "metros"}
+    assert _ground(joined)["corridor-1-2-0", ("metro-m-4",)] == 4
+    assert _places(joined) == _places(separate)
+    # Every place with coordinates is still on the road, so a map shows the bend.
+    ends = {end for row in joined.values() if "length" in row for end in row["ends"]}
+    assert ends == _places(joined).keys()
+    # Only junctions without coordinates disappear, and no name changes its meaning.
+    assert {} not in joined.values()
+    assert {
+        name for name in separate if name not in joined and "ends" not in separate[name]
+    } == {name for name, row in separate.items() if row == {}}
+    for name in separate.keys() & joined.keys():
+        assert separate[name] == joined[name] or "segments" in separate[name]
+    lengths = [joined[part]["length"] for part in joined["corridor-1-2-0"]["segments"]]
+    assert len(lengths) < len(separate["corridor-1-2-0"]["segments"])
+    assert sum(lengths) == 12
+    build_model({"physical": joined})
+
+
+def test_a_joined_segment_has_at_most_the_stated_length():
+    road = _line(0, 1, 2, 3, 8, 9, 10, 11)
+    metros = [_metro("a", road[0]), _metro("b", road[-1])]
+
+    def lengths(**options):
+        physical = _road_map([road], metros, {(1, 2): road}, **options)
+        parts = physical["corridor-1-2-0"]["segments"]
+        return [physical[part]["length"] for part in parts]
+
+    assert lengths() == [1, 1, 1, 5, 1, 1, 1]
+    assert lengths(max_joined_length=Fraction(2)) == [2, 1, 5, 2, 1]
+    assert lengths(max_joined_length=Fraction(3)) == [3, 5, 3]
+    assert lengths(max_joined_length=Fraction(11)) == [11]
+    # The road edge of 5 km is longer than the limit and stays as it is.
+    assert lengths(max_joined_length=Fraction(1, 2)) == [1, 1, 1, 5, 1, 1, 1]
+
+
+def test_segments_do_not_join_across_the_edge_of_a_city():
+    # The circle around M passes exactly through the junctions at 1 and 3 km.
+    road = _line(0, 0.5, 1, 1.5, 2.5, 3, 3.5, 4)
+    metros = [
+        _metro("a", road[0]),
+        _metro("b", road[-1]),
+        _metro("m", (2000.0, 0.0), 1),
+    ]
+    physical = _road_map(
+        [road], metros, {(1, 2): road}, max_joined_length=Fraction(100)
+    )
+    parts = [physical[part] for part in physical["corridor-1-2-0"]["segments"]]
+    assert [(part["length"], part["attrs"].get("metros")) for part in parts] == [
+        (1, None),
+        (2, ["metro-m-3"]),
+        (1, None),
+    ]
+
+
+LINKS = (("ab", 2), ("ac", 3))
+
+
+# Road A-B has segments of 1, 1 and 2 km and road A-C one of 4 km. The chances
+# that a failure takes down A-B and A-C, before and after joining:
+@pytest.mark.parametrize(
+    ("law", "separate", "joined"),
+    [
+        # One cut in proportion to length: the road counts as before.
+        ({"any": 1, "weight_by": "length"}, ("1/2", "1/2"), ("1/2", "1/2")),
+        # One cut with equal chances: 3 of 4 segments, then 1 of 2.
+        ({"any": 1}, ("3/4", "1/4"), ("1/2", "1/2")),
+        # Two cuts could both hit A-B: 2 * 1/8 * 3/7 + 2/8 * 2/6 = 4/21.
+        ({"any": 2, "weight_by": "length"}, ("1", "17/21"), ("1", "1")),
+        # Independent segments: 1 - 0.9**3, then 0.1.
+        ({"probability": 0.1}, ("271/1000", "1/10"), ("1/10", "1/10")),
+        # One cut per 10 km in 100 s, repaired in 100 s: a segment of L km is
+        # down with the chance L / (10 + L). 1 - (10/11)**2 * 10/12 for A-B.
+        ({"probability": "steady_state"}, ("113/363", "2/7"), ("2/7", "2/7")),
+        # A pool that tells the parts of A-B apart: 2 of 6 km, then 4 of 8.
+        (
+            {
+                "any": 1,
+                "weight_by": "length",
+                "physical": {"physical": "**", "match": {"attrs.kind": "segment"}},
+                "match": {"length": {">": 1}},
+            },
+            ("1/3", "2/3"),
+            ("1/2", "1/2"),
+        ),
+        # Three cuts on two joined segments.
+        ({"any": 3}, ("1", "3/4"), None),
+    ],
+    ids=[
+        "one-by-length",
+        "one",
+        "two-by-length",
+        "independent",
+        "steady-state",
+        "part-of-the-road",
+        "too-few",
+    ],
+)
+def test_joining_changes_every_law_that_counts_segments(law, separate, joined):
+    ab, ac = _line(0, 1, 2, 4), _line(0, -4)
+    metros = [_metro("a", ab[0]), _metro("b", ab[-1]), _metro("c", ac[-1])]
+    kind = {"physical": "**", "match": {"attrs.kind": "segment"}}
+
+    def chances(**options):
+        physical = _road_map([ab, ac], metros, {(1, 2): ab, (1, 3): ac}, **options)
+        ends = {name: physical[f"corridor-1-{i}-0"]["ends"] for name, i in LINKS}
+        model = build_model(
+            {
+                "physical": physical,
+                "network": {
+                    "nodes": {
+                        "A": {"location": ends["ab"][0]},
+                        "B": {"location": ends["ab"][1]},
+                        "C": {"location": ends["ac"][1]},
+                    },
+                    "links": {
+                        name: {
+                            "ends": ["A", name[1].upper()],
+                            "via": f"corridor-1-{i}-0",
+                            "capacity": 1,
+                        }
+                        for name, i in LINKS
+                    },
+                },
+                "domains": {
+                    "net": {"nodes": "**", "forwarding": {"routing": "shortest_paths"}}
+                },
+                "demands": {"d": {"source": "A", "destination": "B", "rate": 1}},
+                "failures": {"cut": {**kind, **law}},
+                "questions": {
+                    "q": {"type": "placement", "demands": "d", "failures": "cut"}
+                },
+                "rules": [
+                    {
+                        **kind,
+                        "set": {
+                            "time_to_failure": {
+                                "rate": {"events": 1, "length": 10, "duration": 100}
+                            },
+                            "time_to_repair": {"mean": 100},
+                        },
+                    }
+                ],
+            }
+        )
+        cases = ask(model, "q").studies[0].cases
+        lost = dict.fromkeys(("ab", "ac"), Fraction())
+        for case, chance in enumerate(cases.chances):
+            for link in model.links.address(cases.links.targets_at(case)):
+                lost[link] += chance
+        return tuple(lost.values())
+
+    assert chances() == tuple(map(Fraction, separate))
+    if joined is None:
+        with pytest.raises(Refused, match="any"):
+            chances(max_joined_length=Fraction(4))
+    else:
+        assert chances(max_joined_length=Fraction(4)) == tuple(map(Fraction, joined))
+
+
+@pytest.mark.parametrize(("unit", "scale"), [("km", 1), ("m", 1000)])
+def test_census_joins_segments_only_when_the_settings_say_so(supply, unit, scale):
+    # A road of 6 km with a dead end at every junction.
+    road = _line(0, 1, 2, 3, 4, 5, 6)
+    roads = [(u, v, 1) for u, v in pairwise(road)]
+    roads += [((x, 0.0), (x, 100.0), 0.1) for x, _ in road[1:-1]]
+    archives = supply({"1": ("a", road[0]), "2": ("b", road[-1])}, roads)
+
+    def lengths(**corridors):
+        physical = generated_physical(
+            archives,
+            settings={"corridors": corridors},
+            start={"units": {"length": unit}},
+        )
+        (route,) = (row["segments"] for row in physical.values() if "segments" in row)
+        assert sum(physical[part]["length"] for part in route) == 6 * scale
+        return [physical[part]["length"] / scale for part in route]
+
+    separate = lengths()
+    # Each city has a radius of 1 km, which ends at a junction.
+    assert separate == [1] * 6
+    assert lengths(max_joined_length=2 * scale) == [1, 2, 2, 1]
+    assert lengths(max_joined_length=4 * scale) == [1, 4, 1]
+
+
+@pytest.mark.parametrize("length", [0, -1, "25", True])
+def test_census_refuses_a_joined_length_that_is_not_positive(supply, length):
+    places = {"1": ("west", (0.0, 0.0)), "2": ("east", (2000.0, 0.0))}
+    with pytest.raises(ValueError, match=r"^settings.corridors.max_joined_length: "):
+        generate(
+            supply(places, RING),
+            settings={"corridors": {"max_joined_length": length}},
+        )

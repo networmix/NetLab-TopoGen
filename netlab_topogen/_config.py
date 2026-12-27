@@ -72,6 +72,8 @@ class CorridorsConfig:
     # Shortest road distance (km) between the two metros' anchors, compared
     # in whole millimeters.
     max_corridor_distance: float | Fraction = inf
+    # Longest segment (km) made by joining road edges. None joins nothing.
+    max_joined_length: Fraction | None = None
 
 
 @dataclass(slots=True)

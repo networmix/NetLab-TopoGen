@@ -217,6 +217,73 @@ junctions have coordinates depends on the roads that are kept and not on the
 order of the corridors. Lengths are measured in the projected plane, so the
 great circle between two written places can be longer than the stored length.
 
+### Join road segments
+
+By default every stretch of road between two junctions is a segment of its
+own, and a junction stays where a road without a corridor branches off. To get
+fewer segments, set `corridors.max_joined_length` in the settings, in the
+model's length unit:
+
+```yaml
+corridors:
+  max_joined_length: 25
+```
+
+Segments that meet at a junction without coordinates are then joined into
+segments of at most this length. A segment that is already longer stays as it
+is. The junctions between joined segments disappear, and everything else keeps
+its name.
+
+Joining keeps the following:
+
+- the length of every corridor, up to the rounding of a sum to a stored number
+- the length of a corridor in every city, because only segments with the same
+  `attrs.metros` are joined
+- the delay of a corridor, if all segments that were joined have the same
+  `delay_per_length`
+- all places with coordinates, so a map shows the same roads
+- the corridors that a cut takes down: all corridors on a joined segment use
+  the whole of it
+
+The segments that are joined have the same attributes. They differ only in
+their names, their ends and their length. A rule or a failure set that tells
+them apart by one of these can therefore give another result on the joined
+map. For example, a selection of the segments longer than 3 km contains no part
+of a road with segments of 1, 2 and 3 km, but it contains the joined segment of
+6 km. If a rule sets `delay_per_length` on such a selection, the delay changes
+too. Select segments by `attrs.kind` or `attrs.metros` to treat the parts of a
+road alike.
+
+Joining changes failure laws that depend on the number of segments. For a corridor
+of 4 km in segments of 1, 1 and 2 km, beside another corridor with one segment
+of 4 km:
+
+| Failure set over the segments | Chance to lose the first corridor | After joining |
+|---|---|---|
+| `any: 1` with `weight_by: length` | 1/2 | 1/2 |
+| `any: 1` | 3/4 | 1/2 |
+| `probability: 0.1` | 0.271 | 0.1 |
+
+Only one cut drawn in proportion to length keeps its chances, and only if the
+failure set contains either all segments that were joined into one or none of
+them. The other laws change as follows:
+
+- With `any: 2` or more, two cuts can fall on separate segments of one road,
+  but not on the same joined segment. More different roads are cut. If fewer
+  segments than `any` asks for remain, the model is refused.
+- With `probability`, a corridor of fewer segments fails less often.
+- With a `mean` in `time_to_failure`, fewer segments give fewer failures. With
+  a `rate` per length, the expected number of cuts stays the same while the road
+  is up. A road under repair cannot be cut again, so `probability: steady_state`
+  and runs over time still change, by little if repairs are short compared with
+  the time between cuts.
+- A drawn study with the same `seed` draws other cases, also where the chances
+  are the same.
+
+A selection by the name of a segment or of a junction that disappeared no
+longer finds it. If segments should fail independently, or if you compare with
+results on a map without joining, leave the setting out.
+
 ### Select highway and metro carriers
 
 Census generation cuts a road or access fibre wherever it enters or leaves
@@ -256,6 +323,7 @@ assert model.physical.address(select(model, in_b).rows) == ["yb"]
 Reading a saved geography preserves its declarations. Regenerate the map
 from the Census archives to get the boundary cuts. A failure rate per
 segment gives more failures along a road split into more segments. Use a
-rate per unit of length if exposure should follow distance. If you combine
-adjacent pieces yourself, keep every change in `attrs.metros`. Copying the
-first piece’s list onto a longer road can exclude the entire road from cuts.
+rate per unit of length if exposure should follow distance. To get fewer
+segments, [join them](#join-road-segments) when you generate the map. If you
+combine adjacent pieces yourself, keep every change in `attrs.metros`. Copying
+the first piece’s list onto a longer road can exclude the entire road from cuts.
