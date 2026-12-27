@@ -29,7 +29,7 @@ from netlab_model import (
 
 from ._add import Origins, insert
 from ._failure_pools import FailurePools, failure_pools
-from ._site_split import check_assumed_split
+from ._site_split import OPTION, check_assumed_split
 
 _Document = dict[str, object]
 _Parameters = Mapping[str, object]
@@ -402,6 +402,19 @@ def check_records(
         raise ValueError(f"{where}: output_digest does not match the model")
 
 
+def _check_assumptions(
+    before: Model, after: Model, record: Sequence[StepRecord]
+) -> None:
+    for index, entry in enumerate(record):
+        parameters = entry["parameters"]
+        if "assumptions" in entry and parameters.get(OPTION) is None:
+            try:
+                check_assumed_split(before, after, parameters)
+            except ValueError as exc:
+                _locate_error(exc, index, entry["name"])
+                raise
+
+
 def run(
     recipe: Iterable[Mapping[str, _Parameters]],
     *,
@@ -416,9 +429,9 @@ def run(
     Each step receives the model of the previous one. The first receives ``start``,
     or an empty model without it. ``run`` checks the form of all entries before it
     calls the first step, as ``check_recipe`` does, and refuses a step that changes
-    a section outside its ``writes``. It also refuses a final model whose routing
-    contradicts what ``sizing`` assumed without being told. The last record also has
-    the failure pools of the final model.
+    a section outside its ``writes``. It also refuses a step whose routing domains
+    divide the traffic in another way than ``sizing`` assumed without being told. The
+    last record also has the failure pools of the final model.
 
     To continue an earlier run, pass the remaining entries, the model it returned as
     ``start`` and its records as ``prefix``. The records must form a chain that ends
@@ -481,6 +494,7 @@ def run(
                     )
                 answer = step._answer(model, after, record, recorded)
                 output_digest = document_digest
+                routed_before = None
                 if after is not model:
                     if document is None:
                         document = cast(_Document, model_document(model))
@@ -488,11 +502,15 @@ def run(
                     _check_writes(document, next_document, step.writes)
                     if origins is not None:
                         origins.remember(document, next_document, position, file)
+                    if document.get("domains") != next_document.get("domains"):
+                        routed_before = model
                     model, document = after, next_document
                     output_digest = _written_digest(model)
             except Exception as exc:
                 _locate_error(exc, index, name)
                 raise
+            if routed_before is not None:
+                _check_assumptions(routed_before, model, record)
             record.append(
                 {
                     "name": name,
@@ -506,13 +524,6 @@ def run(
             document_digest = output_digest
             if checkpoint is not None:
                 checkpoint(model, record)
-        for index, entry in enumerate(record):
-            if "assumptions" in entry:
-                try:
-                    check_assumed_split(model, entry["parameters"])
-                except ValueError as exc:
-                    _locate_error(exc, index, entry["name"])
-                    raise
         if record:
             last = record[-1]
             try:

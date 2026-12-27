@@ -484,31 +484,44 @@ assert model_document(sized)["network"]["links"]["ab"]["capacity"] == 6400
 
 Sizing routes the selected matrix over the healthy site network. At each
 site it divides traffic equally among the outgoing links on shortest paths,
-including parallel links.
+including parallel links. `split_over_pops` can change this within a city.
 
 ### Traffic of a city with several PoPs
 
 `split_over_pops` states how the traffic of a city divides over its PoPs:
 
-| Value | Shortest paths count | Use it for |
+| Value | How the traffic divides | Use it for |
 |---|---|---|
-| `by_metric` | The metrics of all links, also within a city | Routers that send over shortest paths, with ECMP or Open/R |
-| `even` | The metrics between cities only. Among equal paths, those with the fewest links within cities | A TE controller that uses every PoP |
+| `by_metric` | At each site equally over the links on shortest paths. The metrics of all links count, also within a city | Routers that send over shortest paths, with ECMP or Open/R |
+| `even` | First equally over the PoPs of the source city with a shortest route between cities, then equally over the links of each PoP. Only the metrics between cities count | A TE controller that uses every PoP |
 
 `site_links` gives a link within a city a metric that grows with its length.
 Suppose that a DC is 1 from `pop[1]` and 50 from `pop[2]`, and both PoPs have an
 equally long corridor to the destination. With `by_metric`, `pop[1]` carries
 all the traffic and `pop[2]` keeps the capacity it had. With `even`, each PoP
-carries half. A PoP whose own routes between cities are longer then carries
-none of the traffic of its city.
+carries half. A second link from the DC to `pop[1]` does not change this: the two
+links share the half of `pop[1]`. A PoP whose own routes between cities are longer
+carries none of the traffic of its city.
+
+With `even`, traffic takes the fewest links to a PoP of its own city, and among
+equally long routes between cities those with the fewest links within cities. In
+the cities on its way it divides at each site over the next sites or links on
+these routes. Traffic from a PoP leaves the city there if that PoP has a shortest
+route itself.
 
 Without the parameter, sizing assumes `by_metric`, and the recipe is refused if
-a routing domain with a source of the traffic does something else: it has
-meshes, or a routing other than Open/R and ECMP over all shortest paths. The
-refusal names the domain and the two values to choose from. This check runs on
-the finished model, so it also finds a domain that a later step adds. It is a
-refusal and not a warning, because the capacities would fit another routing
-than the one that every later answer uses.
+the routing domains do something else with the traffic that was sized:
+
+- A domain in which some of this traffic starts or passes through has meshes, or a
+  routing other than Open/R and ECMP over all shortest paths.
+- The domains give a link another share of the traffic. For example, Open/R uses
+  the larger of the two metrics of a link, and a domain without `transit` closes a
+  route.
+
+Each step that changes `domains` after sizing is checked in the same way. The check
+computes both divisions on the network of that step and compares them. Demands of
+zero do not count, and every routing metric must be positive. It is a refusal and not a warning, because the capacities would
+fit another routing than the one that every later answer uses.
 
 A value that you write is accepted with any routing. Use this to compare several
 kinds of routing on the same capacities, and check the result with a `placement`
@@ -557,9 +570,8 @@ The step has these requirements of its input:
   a city each direction can have its own metric.
 - With `by_metric`, a single domain covering every router can use `open_r`. In
   its settled state each link costs the larger of its two metrics and needs
-  both directions. If the metrics of a link differ by direction, declare this
-  domain before sizing: added later, it is not taken into account. A drain
-  policy alone leaves the healthy routes unchanged.
+  both directions. Declare this domain before sizing if the metrics of a link
+  differ by direction. A drain policy alone leaves the healthy routes unchanged.
 - For each pair, a router can carry traffic if it belongs to no routing
   domain or if one of its domains contains either endpoint or allows
   `transit`. Sizing uses the shortest paths through these routers, including
