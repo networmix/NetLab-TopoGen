@@ -257,7 +257,8 @@ def _gml_records(text: str):
         lat, lon = values.get("latitude"), values.get("longitude")
         if (lat is None) != (lon is None):
             raise LinkImportError(line, "latitude and longitude must be given together")
-        yield line, label, _coordinates(lat, lon, line) if lat is not None else (), None
+        at = () if lat is None or lon is None else _coordinates(lat, lon, line)
+        yield line, label, at, None
     for line, edge in edges:
         if edge.get("source") not in nodes or edge.get("target") not in nodes:
             raise LinkImportError(line, "edge names an unknown or missing node id")
@@ -326,7 +327,8 @@ def read_links(
         if "attrs" in node:
             continue
         if places is not None and name in places:
-            lat, lon = _coordinates(*map(str, places[name]), first[name])
+            lat, lon = places[name]
+            lat, lon = _coordinates(str(lat), str(lon), first[name])
             node["attrs"] = {"lat": float(lat), "lon": float(lon)}
         else:
             missing.append(
