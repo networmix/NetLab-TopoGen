@@ -116,7 +116,8 @@ SHA-256 with the prefix `sha256:`:
 The entry of an `augment` step also has
 [`augmented_links`](#raise-the-capacity-of-chosen-links). An entry of
 `equipment` or `ports` with `unused: allow` has
-[`unused_names`](#one-table-for-several-designs) if names were left out. The
+[`unused_names`](#one-table-for-several-designs) if names were left out. An
+entry of `sizing` has [`assumptions`](#traffic-of-a-city-with-several-pops). The
 last entry of the record has `failure_pools`. These count the elements of the finished
 model from which failure studies usually draw. Counting them adds nothing to
 the model.
@@ -482,10 +483,63 @@ assert model_document(sized)["network"]["links"]["ab"]["capacity"] == 6400
 ```
 
 Sizing routes the selected matrix over the healthy site network. At each
-site, ECMP divides traffic equally among the outgoing links on shortest paths
-by metric, including parallel links. The paths include the links within a
-city. For example, if a DC can reach its destination over two PoPs and only
-one route has the lowest total metric, that PoP carries the entire demand.
+site it divides traffic equally among the outgoing links on shortest paths,
+including parallel links. `split_over_pops` can change this within a city.
+
+### Traffic of a city with several PoPs
+
+`split_over_pops` states how the traffic of a city divides over its PoPs:
+
+| Value | How the traffic divides | Use it for |
+|---|---|---|
+| `by_metric` | At each site equally over the links on shortest paths. The metrics of all links count, also within a city | Routers that send over shortest paths, with ECMP or Open/R |
+| `even` | First equally over the PoPs of the source city with a shortest route between cities, then equally over the links of each PoP. Only the metrics between cities count | A TE controller that uses every PoP |
+
+`site_links` gives a link within a city a metric that grows with its length.
+Suppose that a DC is 1 from `pop[1]` and 50 from `pop[2]`, and both PoPs have an
+equally long corridor to the destination. With `by_metric`, `pop[1]` carries
+all the traffic and `pop[2]` keeps the capacity it had. With `even`, each PoP
+carries half. A second link from the DC to `pop[1]` does not change this: the two
+links share the half of `pop[1]`. A PoP whose own routes between cities are longer
+carries none of the traffic of its city.
+
+With `even`, traffic takes the fewest links to a PoP of its own city, and among
+equally long routes between cities those with the fewest links within cities. In
+the cities on its way it divides at each site over the next sites or links on
+these routes. Traffic from a PoP leaves the city there if that PoP has a shortest
+route itself.
+
+Without the parameter, sizing assumes `by_metric`, and the recipe is refused if
+the routing domains do something else with the traffic that was sized:
+
+- A domain in which some of this traffic starts or passes through has meshes, or a
+  routing other than Open/R and ECMP over all shortest paths.
+- The domains give a link another share of the traffic. For example, Open/R uses
+  the larger of the two metrics of a link, and a domain without `transit` closes a
+  route.
+
+The finished model is checked in the same way, so it does not matter how a later step
+sets the routing, in `domains` or with `rules`. The check divides the traffic of that
+model with its own domains and with those that sizing found, and compares the two.
+Demands of zero do not count, and every routing metric must be positive. It is a
+refusal and not a warning, because the capacities would fit another routing than the
+one that every later answer uses.
+
+The capacities belong to the network and the demand at the step `sizing`. A later step
+can change a metric, remove a link or change the demand, for example to study how the
+sized network copes, and nothing is refused or sized again. If the capacities are to
+fit the change, put `sizing` after that step. Otherwise, check the finished model with
+a `placement` question.
+
+A value that you write is accepted with any routing. Use this to compare several
+kinds of routing on the same capacities, and check the result with a `placement`
+question. For example, ECMP can overload a network sized with `even`.
+
+The record of the step has the value used in `assumptions`, whether you wrote it
+or not, for example `{"split_over_pops": "by_metric"}`. Without the parameter it also
+has the routing `domains` of the sized model, with which the finished one is compared.
+
+### Capacity of each link
 
 Every link needs at least the larger of its two directed loads times
 `headroom` (default 1.3, at least 1). Sizing divides rates continuously.
@@ -523,19 +577,17 @@ The step has these requirements of its input:
 - The model has at least one link between cities. Every routing metric is a
   positive integer. A corridor has one metric for both directions. Within
   a city each direction can have its own metric.
-- Without a forwarding policy, sizing assumes shortest-path ECMP. A source
-  domain can use `shortest_paths` with equal shares, multipath and parallel
-  edges. A single domain covering every router can also use `open_r`. In
+- With `by_metric`, a single domain covering every router can use `open_r`. In
   its settled state each link costs the larger of its two metrics and needs
-  both directions. A drain policy alone leaves the healthy routes unchanged.
+  both directions. Declare this domain before sizing if the metrics of a link
+  differ by direction. A drain policy alone leaves the healthy routes unchanged.
 - For each pair, a router can carry traffic if it belongs to no routing
   domain or if one of its domains contains either endpoint or allows
   `transit`. Sizing uses the shortest paths through these routers, including
   paths through nodes outside the sites. If any of those paths needs a link
   that sizing cannot provision, the step names the link and stops.
-- Sizing refuses meshes in source domains and path exclusions on the
-  selected traffic. For these or other forwarding policies, set capacities
-  explicitly and check them with a placement question.
+- Sizing refuses path exclusions on the selected traffic. With them, set
+  capacities explicitly and check them with a placement question.
 - Each site link is a named link of its own under the top-level
   `network.links`. Counted links, links declared inside a node and
   declarations that expand to several site links are refused, as is a plain
@@ -544,8 +596,7 @@ The step has these requirements of its input:
 Other links stay unchanged, and so do links that are already wired. Demand
 rates, demand scales and kept capacities enter the calculation at the exact
 values of the model, and the factors and the quantum as the decimals you
-wrote. Wiring, forwarding changes and failures can change which links
-carry the traffic.
+wrote. Wiring and failures can change which links carry the traffic.
 
 ## Raise the capacity of chosen links
 

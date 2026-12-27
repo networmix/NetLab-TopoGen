@@ -1,30 +1,30 @@
 """Provision plain site links from directed traffic on the site graph."""
 
 from collections import defaultdict
-from collections.abc import Mapping
-from dataclasses import dataclass
+from collections.abc import Mapping, Sequence
+from dataclasses import dataclass, replace
 from fractions import Fraction
-from heapq import heappop, heappush
 from math import ceil, isfinite
 from typing import cast
 
-from netlab_model import (
-    Model,
-    RequestNetwork,
-    State,
-    build_model,
-    model_document,
-    resolved_network,
-)
+from netlab_model import Model, State, build_model, model_document, resolved_network
 
 from ._numeric import decimal
-from ._recipe import Step
+from ._recipe import Step, StepRecord, _StepAnswer
+from ._site_routes import Demands, divide, domains_of
+from ._site_split import (
+    BY_METRIC,
+    EVEN,
+    OPTION,
+    assumed_domains,
+    check_split,
+    refuse_other_routing,
+    refuse_partial_open_r,
+)
 from ._sites import _metro_places
 
 _CORRIDOR = "inter_metro_corridor"
 _KINDS = (_CORRIDOR, "dc_to_pop", "intra_metro")
-_Graph = dict[str, list[tuple[str, int, str]]]
-_Demands = dict[str, dict[str, Fraction]]
 
 
 @dataclass(frozen=True, slots=True)
@@ -101,72 +101,7 @@ def _site_metros(model: Model) -> tuple[dict[str, str], dict[str, str]]:
     return metros, roles
 
 
-def _uses_open_r(model: Model, network: RequestNetwork, sources: set[str]) -> bool:
-    domains = model.domains
-    for domain in network.routing_domains:
-        if sources.isdisjoint(model.nodes.address(domain.nodes)):
-            continue
-        row = domain.row
-        name = domains.addresses[row]
-        forwarding = domains.column("forwarding").value_at(row)
-        if domains.column("meshes").state[row] != State.STATED:
-            if not isinstance(forwarding, Mapping):
-                continue
-            if forwarding["routing"] == "open_r":
-                if len(network.routing_domains) != 1 or len(domain.nodes) != len(
-                    network.leaves
-                ):
-                    raise ValueError(
-                        f"domain {name!r}: use one open_r domain covering every router"
-                    )
-                return True
-            if (
-                forwarding["routing"] == "shortest_paths"
-                and forwarding.get("allocation", "equal") == "equal"
-                and forwarding.get("multipath", True)
-                and forwarding.get("parallel_edges", True)
-            ):
-                continue
-        raise ValueError(
-            f"domain {name!r}: sizing requires shortest_paths ECMP or settled open_r. "
-            "For a different policy, set capacities explicitly and check placement."
-        )
-    return False
-
-
-def _incoming(
-    model: Model, network: RequestNetwork, sized: set[str], open_r: bool
-) -> _Graph:
-    """Route over all forwarding links, including wires whose budgets stay fixed."""
-    graph: _Graph = defaultdict(list)
-    for i, row in enumerate(network.link_rows):
-        name = model.links.addresses[int(row)]
-        a, b = (
-            model.nodes.addresses[int(network.a[i])],
-            model.nodes.addresses[int(network.b[i])],
-        )
-        ab = int(network.metric.from_a.value_at(i))
-        ba = int(network.metric.from_b.value_at(i))
-        # A site link is provisioned in both directions. Fixed links retain
-        # only their usable directions, and Open/R needs a two-way adjacency.
-        forward = name in sized or network.capacity.from_a.value_at(i) > 0
-        reverse = name in sized or network.capacity.from_b.value_at(i) > 0
-        if open_r:
-            if not (forward and reverse):
-                continue
-            ab = ba = max(ab, ba)
-        if min(ab, ba) <= 0:
-            raise ValueError(
-                f"link {name!r}: set a positive routing metric in each direction"
-            )
-        if forward:
-            graph[b].append((a, ab, name))
-        if reverse:
-            graph[a].append((b, ba, name))
-    return graph
-
-
-def _demand_rates(model: Model, matrix: str, sites: Mapping[str, str]) -> _Demands:
+def _demand_rates(model: Model, matrix: str, sites: Mapping[str, str]) -> Demands:
     table = model.demands
     rows = range(len(table))
     names = table.address(rows)
@@ -187,7 +122,9 @@ def _demand_rates(model: Model, matrix: str, sites: Mapping[str, str]) -> _Deman
     rates = table.column("rate").decode(rows)
     scales = table.effective("scale").value.decode(rows)
     ends = (table.relation("source"), table.relation("destination"))
-    by_destination: _Demands = defaultdict(lambda: defaultdict(Fraction))
+    by_destination: dict[str, dict[str, Fraction]] = defaultdict(
+        lambda: defaultdict(Fraction)
+    )
     seen = False
     for row, name in enumerate(names):
         if groups[row] or not name.startswith(matrix + "/"):
@@ -209,77 +146,35 @@ def _demand_rates(model: Model, matrix: str, sites: Mapping[str, str]) -> _Deman
 
 
 def _loads(
-    model: Model, sized: set[str], demands: _Demands
+    model: Model, links: Sequence[_Link], demands: Demands, split: str | None
 ) -> dict[tuple[str, str], Fraction]:
     network = resolved_network(model)
-    sources = {node for rates in demands.values() for node in rates}
-    graph = _incoming(model, network, sized, _uses_open_r(model, network, sources))
-    # Model includes both named routers and endpoints of domain links.
-    owners: dict[str, set[int]] = defaultdict(set)
-    transit = set()
-    for domain in network.routing_domains:
-        if domain.transit:
-            transit.add(domain.row)
-        for node in model.nodes.address(domain.nodes):
-            owners[node].add(domain.row)
-
+    domains = domains_of(model, network)
+    sized = {link.name for link in links}
+    if split == EVEN:
+        local = {link.name for link in links if link.kind != _CORRIDOR}
+        domains = replace(domains, open_r=False)
+        division = divide(model, network, demands, domains, sized=sized, local=local)
+    else:
+        division = divide(model, network, demands, domains, sized=sized)
+        if split is None:
+            refuse_other_routing(model, network, division)
+        refuse_partial_open_r(model, network, domains, division)
+    for source, target in sorted(division.unreachable):
+        raise ValueError(
+            f"no site route from {source!r} to {target!r}. "
+            "Connect the sites and check domain transit before sizing."
+        )
     directed: dict[tuple[str, str], Fraction] = defaultdict(Fraction)
-    for target, rates in demands.items():
-        # Only sources allowed through the same routers can share one pass.
-        groups: dict[frozenset[int], dict[str, Fraction]] = defaultdict(dict)
-        for source, rate in rates.items():
-            allowed = transit | owners.get(source, set()) | owners.get(target, set())
-            groups[frozenset(allowed)][source] = rate
-        for scope, group in groups.items():
-            blocked = {node for node, rows in owners.items() if scope.isdisjoint(rows)}
-            hops = _next_hops(graph, target, blocked)
-            for source in group:
-                if source not in hops:
-                    raise ValueError(
-                        f"no site route from {source!r} to {target!r}. "
-                        "Connect the sites and check domain transit before sizing."
-                    )
-            inflow: dict[str, Fraction] = defaultdict(Fraction, group)
-            for a in reversed(hops):
-                if not inflow[a]:
-                    continue
-                share = inflow[a] / len(hops[a])
-                for b, link in hops[a]:
-                    if link not in sized:
-                        raise ValueError(
-                            f"link {link!r} carries traffic to {target!r} outside the site links. "
-                            "Set capacities explicitly and check placement."
-                        )
-                    directed[link, a] += share
-                    inflow[b] += share
+    for (link, a, _), rate in division.carried.items():
+        if link not in sized:
+            raise ValueError(
+                f"link {link!r} carries traffic to {division.towards[link]!r} "
+                "outside the site links. "
+                "Set capacities explicitly and check placement."
+            )
+        directed[link, a] += rate
     return directed
-
-
-def _next_hops(
-    graph: _Graph, target: str, blocked: set[str]
-) -> dict[str, list[tuple[str, str]]]:
-    """Collect all shortest next hops in increasing distance from the destination."""
-    distance = {target: 0}
-    queue = [(0, target)]
-    choices: dict[str, list[tuple[str, str]]] = {}
-    hops = {}
-    while queue:
-        cost, a = heappop(queue)
-        if cost != distance[a]:
-            continue
-        if a != target:
-            hops[a] = choices[a]
-        for b, metric, link in graph.get(a, ()):
-            if b in blocked:
-                continue
-            candidate = cost + metric
-            if b not in distance or candidate < distance[b]:
-                distance[b] = candidate
-                choices[b] = [(a, link)]
-                heappush(queue, (candidate, b))
-            elif candidate == distance[b]:
-                choices[b].append((a, link))
-    return hops
 
 
 def _base(link: _Link) -> int:
@@ -312,7 +207,9 @@ def _size(
     dc_to_pop_factor: int | float = 1.2,
     intra_metro_factor: int | float = 0.8,
     keep_base: bool = True,
+    split_over_pops: str | None = None,
 ) -> Model:
+    check_split(split_over_pops)
     if not isinstance(matrix, str) or not matrix:
         raise ValueError("matrix must be a nonempty demand matrix address")
     if not isinstance(keep_base, bool):
@@ -341,9 +238,8 @@ def _size(
             )
     if not any(link.kind == _CORRIDOR for link in links):
         raise ValueError("no inter-metro corridor links to size")
-    directed = _loads(
-        model, {link.name for link in links}, _demand_rates(model, matrix, roles)
-    )
+    demands = _demand_rates(model, matrix, roles)
+    directed = _loads(model, links, demands, split_over_pops)
 
     def provision(link: _Link, minimum: Fraction = Fraction()) -> int:
         load = max(directed[link.name, end] for end in link.ends)
@@ -378,7 +274,27 @@ def _size(
     )
 
 
-sizing = Step(
+class _SizingStep(Step):
+    def _answer(
+        self,
+        before: Model,
+        after: Model,
+        record: Sequence[StepRecord],
+        parameters: Mapping[str, object],
+    ) -> _StepAnswer:
+        if (split := parameters.get(OPTION)) is not None:
+            return {"assumptions": {OPTION: split}}
+        # The finished model is compared with these domains.
+        domains = assumed_domains(after)
+        return {
+            "assumptions": {
+                OPTION: BY_METRIC,
+                **({"domains": domains} if domains else {}),
+            }
+        }
+
+
+sizing: Step = _SizingStep(
     _size,
     reads=("physical", "network.nodes", "demands"),
     writes=("network.links",),
