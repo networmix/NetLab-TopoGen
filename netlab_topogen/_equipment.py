@@ -1,13 +1,15 @@
 """Fit platforms and optics to a wired model."""
 
+import re
 from collections import defaultdict
-from collections.abc import Iterator, Mapping
+from collections.abc import Collection, Iterator, Mapping
 from fractions import Fraction
 from math import ceil, isfinite
 from typing import cast
 
 from netlab_model import (
     Absent,
+    Index,
     Model,
     Number,
     build_model,
@@ -19,8 +21,14 @@ from ._numeric import decimal
 from ._recipe import Step
 from ._roles import role_optics
 from ._sizing import _KINDS
+from ._wiring import _literal_address
 
 _Document = dict[str, object]
+_KeyPath = tuple[str | int | float | Index, ...]
+_Ends = tuple[str, str]
+_EndOptics = tuple[_Document | None, _Document | None]
+# The number of a copy or its variable, as in `leaf[3]` and `leaf[$i]`.
+_COPY = re.compile(r"\[[^\]]*\]")
 
 
 def _assignments(value: dict[str, str] | None, name: str) -> dict[str, str]:
@@ -35,8 +43,18 @@ def _assignments(value: dict[str, str] | None, name: str) -> dict[str, str]:
     return value
 
 
+def _allows_unused(unused: str) -> bool:
+    if unused not in ("refuse", "allow"):
+        raise ValueError(f"unused must be 'refuse' or 'allow', got {unused!r}")
+    return unused == "allow"
+
+
 def _platform_rules(
-    model: Model, roles: Mapping[str, str], platforms: Mapping[str, str]
+    model: Model,
+    roles: Mapping[str, str],
+    platforms: Mapping[str, str],
+    *,
+    allow_unused: bool,
 ) -> list[_Document]:
     nodes = model.nodes
     targets: dict[str, list[str]] = defaultdict(list)
@@ -51,7 +69,7 @@ def _platform_rules(
             component = platforms[role]
             targets[component].append(f"/{node}")
             unused.discard(role)
-    if unused:
+    if unused and not allow_unused:
         raise ValueError(f"platforms has no devices for roles: {sorted(unused)}")
     return [
         {"nodes": names, "set": {"hardware": {"component": component, "count": 1}}}
@@ -59,7 +77,9 @@ def _platform_rules(
     ]
 
 
-def _site_wires(model: Model) -> Iterator[tuple[int, str, str, str, Fraction]]:
+def _site_wires(
+    model: Model, kinds: Collection[str] = _KINDS
+) -> Iterator[tuple[int, str, str, str, Fraction]]:
     links = model.links
     rows = range(len(links))
     cols = ("attrs.kind", "forwards", "end_a", "end_b", "capacity")
@@ -70,7 +90,7 @@ def _site_wires(model: Model) -> Iterator[tuple[int, str, str, str, Fraction]]:
             strict=True,
         )
     ):
-        if not forwards or kind not in _KINDS:
+        if not forwards or kind not in kinds:
             continue
         # A full-duplex optic at either end carries the larger direction.
         rate = (
@@ -93,20 +113,43 @@ def _check_zero_wires(model: Model) -> None:
             )
 
 
+def _optic_sizes(model: Model) -> dict[str, object]:
+    table = model.components
+    sizes = table.effective("attrs.capacity").value
+    return dict(zip(table.addresses, sizes.decode(range(len(table))), strict=True))
+
+
+def _optic(
+    wire: str, node: str, component: str, rate: Fraction, sizes: Mapping[str, object]
+) -> _Document:
+    size = sizes[component]
+    if (
+        not isinstance(size, (int, float, Fraction))
+        or isinstance(size, bool)
+        or (isinstance(size, float) and not isfinite(size))
+        or size <= 0
+    ):
+        raise ValueError(
+            f"wire {wire!r}: optic {component!r} at {node!r} "
+            "needs a finite positive attrs.capacity"
+        )
+    return {"component": component, "count": ceil(rate / decimal(size))}
+
+
+def _wire_rule(name: str, a: str, b: str, settings: _Document) -> _Document:
+    return {"links": f"/{name}", "match": {"ends": [f"/{a}", f"/{b}"]}, "set": settings}
+
+
 def _optic_rules(
-    model: Model, roles: Mapping[str, str], optics: Mapping[tuple[str, str], str]
+    model: Model,
+    roles: Mapping[str, str],
+    optics: Mapping[tuple[str, str], str],
+    *,
+    allow_unused: bool,
 ) -> list[_Document]:
     if not optics:
         return []
-    sizes = dict(
-        zip(
-            model.components.addresses,
-            model.components.effective("attrs.capacity").value.decode(
-                range(len(model.components))
-            ),
-            strict=True,
-        )
-    )
+    sizes = _optic_sizes(model)
     rules: list[_Document] = []
     unused = set(optics)
     for _, name, a, b, rate in _site_wires(model):
@@ -116,7 +159,7 @@ def _optic_rules(
             unused.discard((b_role, a_role))
         if not rate:
             continue
-        hardware = {}
+        hardware: _Document = {}
         for local, peer in ((a, b), (b, a)):
             local_role, peer_role = roles.get(local), roles.get(peer)
             if local_role is None or peer_role is None:
@@ -128,32 +171,146 @@ def _optic_rules(
                     f"wire {name!r}: no optic mapping for {local_role + '->' + peer_role!r} "
                     f"at {local!r}"
                 )
-            size = sizes[component]
-            if (
-                not isinstance(size, (int, float, Fraction))
-                or isinstance(size, bool)
-                or (isinstance(size, float) and not isfinite(size))
-                or size <= 0
-            ):
-                raise ValueError(
-                    f"wire {name!r}: optic {component!r} at {local!r} "
-                    "needs a finite positive attrs.capacity"
-                )
-            hardware[f"/{local}"] = {
-                "component": component,
-                "count": ceil(rate / decimal(size)),
-            }
-        rules.append(
-            {
-                "links": f"/{name}",
-                "match": {"ends": [f"/{a}", f"/{b}"]},
-                "set": {"hardware": hardware},
-            }
-        )
-    if unused:
+            hardware[f"/{local}"] = _optic(name, local, component, rate, sizes)
+        rules.append(_wire_rule(name, a, b, {"hardware": hardware}))
+    if unused and not allow_unused:
         names = sorted(f"{local}->{remote}" for local, remote in unused)
         raise ValueError(f"optics has no site wires for role pairs: {names}")
     return rules
+
+
+def _declaration(document: _Document, path: _KeyPath) -> tuple[_Document, _Ends] | None:
+    """The record of a link and its two ends as written, if it states the optics."""
+    record = document
+    for key in path[:-1]:
+        record = cast(dict, record)[key.position if isinstance(key, Index) else key]
+    written, ends = record.get("hardware"), record.get("ends")
+    names = [_literal_address(end) for end in ends] if isinstance(ends, list) else []
+    if path[-1] != "hardware" or len(names) != 2 or not isinstance(written, dict):
+        return None
+    first, second = names
+    if first is None or second is None:
+        return None
+    if "component" not in written and not written.keys() <= {first, second}:
+        return None
+    return record, (first, second)
+
+
+def _names_end(written: str, node: str) -> bool:
+    """Whether an end written in a design can stand for a device of its copies."""
+    family, device = (_COPY.sub("", address) for address in (written, node))
+    if family.startswith("/"):
+        return device == family[1:]
+    return f"/{device}".endswith(f"/{family}")
+
+
+def _state_optics(record: _Document, ends: _Ends, optics: _EndOptics) -> None:
+    """Write the optics of a link beside its ends. An end with None keeps its own."""
+    written = cast(_Document, record["hardware"])
+    shared = "component" in written
+    if None not in optics and optics[0] == optics[1]:
+        record["hardware"] = optics[0]
+        return
+    record["hardware"] = {
+        end: use
+        for end, new in zip(ends, optics, strict=True)
+        if (use := new or (written if shared else written.get(end)))
+    }
+
+
+def _unplaced_optics(wire: str) -> ValueError:
+    return ValueError(
+        f"wire {wire!r}: fabric_optics replaces only optics that the link itself "
+        "states beside its ends, one for both or one under the name of each end"
+    )
+
+
+def _shared_optics(wire: str) -> ValueError:
+    return ValueError(
+        f"wire {wire!r}: the design states these optics once for several ends, and "
+        "fabric_optics needs different ones there. State the links separately"
+    )
+
+
+def _link_optics(model: Model) -> dict[tuple[int, int], _Document]:
+    names = model.components.addresses
+    return {
+        (use.link, use.node): {"component": names[use.component], "count": use.count}
+        for use in installed_equipment(model)
+        if use.link is not None
+    }
+
+
+def _refit_fabric(
+    model: Model,
+    roles: Mapping[str, str],
+    optics: Mapping[tuple[str, str], str],
+    *,
+    allow_unused: bool,
+) -> Model:
+    if not optics:
+        return model
+    sizes = _optic_sizes(model)
+    table = model.links
+    node_rows = {name: row for row, name in enumerate(model.nodes.addresses)}
+    expected = _link_optics(model)
+    unused = set(optics)
+    rules: list[_Document] = []
+    document = cast(_Document, model_document(model))
+    # Every copy of a site design shares the declarations of its links.
+    stated: dict[_KeyPath, tuple[_Document, _Ends, _EndOptics]] = {}
+    for row, name, a, b, rate in _site_wires(model, ("fabric",)):
+        a_role, b_role = roles.get(a, ""), roles.get(b, "")
+        unused -= {(a_role, b_role), (b_role, a_role)}
+        if not rate:
+            continue
+        part_a, part_b = optics.get((a_role, b_role)), optics.get((b_role, a_role))
+        new = (
+            None if part_a is None else _optic(name, a, part_a, rate, sizes),
+            None if part_b is None else _optic(name, b, part_b, rate, sizes),
+        )
+        by_end = {end: optic for end, optic in zip((a, b), new, strict=True) if optic}
+        if not by_end:
+            continue
+        expected.update({(row, node_rows[end]): use for end, use in by_end.items()})
+        fact = table.effective_at("hardware", row)
+        if fact is None:
+            hardware: _Document = {f"/{end}": use for end, use in by_end.items()}
+            rules.append(_wire_rule(name, a, b, {"hardware": hardware}))
+            continue
+        path = model.place(fact[1][0]).key_path
+        found = _declaration(document, path) if len(fact[1]) == 1 else None
+        if found is None:
+            raise _unplaced_optics(name)
+        record, ends = found
+        if new[0] != new[1]:
+            # The model may list the ends of a link in the other order.
+            straight, crossed = (
+                _names_end(ends[0], first) and _names_end(ends[1], second)
+                for first, second in ((a, b), (b, a))
+            )
+            if straight == crossed:
+                raise _shared_optics(name) if straight else _unplaced_optics(name)
+            if crossed:
+                new = (new[1], new[0])
+        if stated.setdefault(path, (record, ends, new))[2] != new:
+            raise _shared_optics(name)
+    if unused and not allow_unused:
+        names = sorted(f"{local}->{remote}" for local, remote in unused)
+        raise ValueError(f"fabric_optics has no fabric links for role pairs: {names}")
+    if not stated and not rules:
+        return model
+    for record, ends, new in stated.values():
+        _state_optics(record, ends, new)
+    if rules:
+        document["rules"] = [*cast(list[object], document.get("rules", [])), *rules]
+    refitted = build_model(document)
+    # A declaration can reach links that the map does not name.
+    actual = _link_optics(refitted)
+    for end in expected.keys() | actual.keys():
+        if expected.get(end) != actual.get(end):
+            raise _shared_optics(table.addresses[end[0]])
+    return refitted
 
 
 def _component_limit(declared: object, component: str, field: str) -> int | None:
@@ -221,11 +378,16 @@ def _equip(
     *,
     platforms: dict[str, str] | None = None,
     optics: dict[str, str] | None = None,
+    fabric_optics: dict[str, str] | None = None,
+    unused: str = "refuse",
 ) -> Model:
+    allow_unused = _allows_unused(unused)
     platforms = _assignments(platforms, "platforms")
     pairs = role_optics(_assignments(optics, "optics"))
+    fabric = role_optics(_assignments(fabric_optics, "fabric_optics"))
     components = set(model.components.addresses)
-    if unknown := (set(platforms.values()) | set(pairs.values())) - components:
+    named = {*platforms.values(), *pairs.values(), *fabric.values()}
+    if unknown := named - components:
         raise ValueError(f"unknown components: {sorted(unknown)}")
     nodes = model.nodes
     roles = {
@@ -238,15 +400,24 @@ def _equip(
         if isinstance(role, str) and role
     }
 
-    rules = _platform_rules(model, roles, platforms) if platforms else []
-    rules.extend(_optic_rules(model, roles, pairs))
+    rules = (
+        _platform_rules(model, roles, platforms, allow_unused=allow_unused)
+        if platforms
+        else []
+    )
+    rules.extend(_optic_rules(model, roles, pairs, allow_unused=allow_unused))
     if rules:
         document = cast(_Document, model_document(model))
         document["rules"] = [*cast(list[object], document.get("rules", [])), *rules]
         model = build_model(document)
+    model = _refit_fabric(model, roles, fabric, allow_unused=allow_unused)
     _check_zero_wires(model)
     _check_fit(model, {}, {})
     return model
 
 
-equipment = Step(_equip, reads=("network.nodes", "components"), writes=("rules",))
+equipment = Step(
+    _equip,
+    reads=("network.nodes", "components"),
+    writes=("rules", "blueprints", "network.nodes", "network.links"),
+)

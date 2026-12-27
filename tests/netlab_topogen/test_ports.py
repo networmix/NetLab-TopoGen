@@ -209,6 +209,19 @@ def test_ports_refuses_layouts_for_uninstalled_platforms():
         )
 
 
+def test_one_layout_table_serves_models_without_some_platforms():
+    document = _pair(3200)
+    document["components"]["SpareRouter"] = {}
+    layouts = {"CoreRouter": 32, "SpareRouter": 16}
+    allowed = _step(document, ports_per_card=layouts, unused="allow")
+    exact = _step(document, ports_per_card={"CoreRouter": 32})
+    assert model_document(allowed) == model_document(exact)
+    with pytest.raises(ValueError, match=r"ports_per_card.*\['Ruter'\]"):
+        _step(document, ports_per_card={**layouts, "Ruter": 32}, unused="allow")
+    with pytest.raises(ValueError, match="unused must be 'refuse' or 'allow'"):
+        _step(document, unused="ignore")
+
+
 @pytest.mark.parametrize(
     ("rate", "n", "cards"),
     [(64000, 80, 3), (3200, 4, 1), (1601, 3, 1), (400, 1, 1), (153, 1, 1)],

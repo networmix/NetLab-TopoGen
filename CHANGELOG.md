@@ -23,9 +23,13 @@ data centres one uncertain growth factor. Misspelt names in equipment maps, whic
   [changes of NetLab-Model](https://github.com/networmix/NetLab-Model/blob/v0.5.0/CHANGELOG.md).
 - **Names in equipment maps**: **BREAKING** `equipment` and `ports` refuse a name in
   `platforms`, `optics` or `ports_per_card` that matches nothing in the model. The
-  error gives the name, which you then correct or remove. If you used one map for
-  models with different roles or platforms, give each model a map of its own. See
-  [equip a wired network](docs/recipes.md#equip-a-wired-network).
+  error gives the name, which you then correct or remove. If you use one map for
+  models with different roles or platforms, write `unused: allow`. See
+  [one table for several designs](docs/recipes.md#one-table-for-several-designs).
+- **Library optics**: **BREAKING** `800G-DR4` and `1600G-2xDR4` state their
+  `attrs.capacity`, 800 and 1600. A component of the model with one of these names
+  can now set its own price and power, and `wiring` refuses it unless it states the
+  same capacity. See [site blueprints](docs/recipes.md#site-blueprints).
 - **Recipes in Python**: `run` checks the form of every entry before it calls the
   first step. In 0.10.1 the steps ahead of a malformed entry or an unknown step had
   already run by then. A recipe given as a generator is read to its end first.
@@ -58,6 +62,13 @@ data centres one uncertain growth factor. Misspelt names in equipment maps, whic
   of demands for each pair, so a rule on `<matrix>/*` gives one uncertain `scale` to
   all traffic of the pair. See
   [generate or replay traffic](docs/recipes.md#generate-or-replay-traffic).
+- **One equipment table for several designs**: with `unused: allow`, `equipment`
+  and `ports` ignore roles, pairs and platforms that a variant of a study does not
+  have. See
+  [one table for several designs](docs/recipes.md#one-table-for-several-designs).
+- **Optics inside sites**: `fabric_optics` in `equipment` replaces the optics of a
+  site design by role pair, counts them for the capacity of the links and checks
+  the ports. See [optics inside a site](docs/recipes.md#optics-inside-a-site).
 - **Health and campaigns**: `add` accepts the sections `health` and `campaigns`.
 - **Recipes in Python**: `builtin_steps()` returns the built-in steps. `run` can
   continue a recipe from its earlier records with `prefix` and hand each

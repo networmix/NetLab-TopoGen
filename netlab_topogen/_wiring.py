@@ -7,7 +7,14 @@ from itertools import cycle, islice
 from math import isfinite
 from typing import cast
 
-from netlab_model import Model, Number, build_model, model_document, read_document
+from netlab_model import (
+    Absent,
+    Model,
+    Number,
+    build_model,
+    model_document,
+    read_document,
+)
 
 from ._numeric import decimal
 from ._recipe import Step, _same
@@ -67,24 +74,48 @@ def _site_designs(model: Model, pop: str, at: list[str] | None) -> dict[str, str
     return designs
 
 
-def _with_library(document: _Document) -> _Document:
+def _library() -> dict[str, _Records]:
     resource = files("netlab_topogen").joinpath("site_blueprints.yml")
-    packaged = cast(
+    return cast(
         dict[str, _Records],
         read_document(resource.read_bytes(), name=str(resource)).data(),
     )
-    combined = {}
-    for section, definitions in packaged.items():
-        current = cast(_Records, document.get(section, {}))
-        for name, definition in definitions.items():
-            if name in current and not _same(
-                current[name], definition, mapping_order=False
-            ):
-                raise ValueError(
-                    f"{section} definition {name!r} conflicts with the site library"
-                )
-        combined[section] = {**definitions, **current}
+
+
+def _with_library(document: _Document, library: dict[str, _Records]) -> _Document:
+    blueprints = cast(_Records, document.get("blueprints", {}))
+    for name, definition in library["blueprints"].items():
+        if name in blueprints and not _same(
+            blueprints[name], definition, mapping_order=False
+        ):
+            raise ValueError(
+                f"blueprints definition {name!r} conflicts with the site library"
+            )
+    combined = {
+        section: {**definitions, **cast(_Records, document.get(section, {}))}
+        for section, definitions in library.items()
+    }
     return {**document, **combined}
+
+
+def _check_parts(model: Model, parts: _Records) -> None:
+    """The designs state how many library optics an end has, so their size is fixed."""
+    table = model.components
+    sizes = table.effective("attrs.capacity").value.decode(table.rows(tuple(parts)))
+    for (name, part), size in zip(parts.items(), sizes, strict=True):
+        needed = cast(_Document, part["attrs"])["capacity"]
+        if size != needed:
+            states = (
+                "no attrs.capacity"
+                if isinstance(size, Absent)
+                else f"attrs.capacity {size}"
+            )
+            raise ValueError(
+                f"component {name!r} has {states}, but the site library counts its "
+                f"optics for {needed}. Write attrs.capacity: {needed}, or give this "
+                "part another name and select it with fabric_optics in the "
+                "equipment step"
+            )
 
 
 def _edge_devices(model: Model, designs: Mapping[str, str]) -> dict[str, list[str]]:
@@ -359,7 +390,8 @@ def _wire(
     dc_sites = {site for site, design in designs.items() if design == "dc_region"}
     document = cast(_Document, model_document(model))
     demand_ends = _dc_demand_ends(document, model, dc_sites) if dc_sites else []
-    combined = _with_library(document)
+    library = _library()
+    combined = _with_library(document, library)
     blueprints = cast(_Records, combined["blueprints"])
     if pop not in blueprints or pop == "dc_region":
         raise ValueError(f"unknown PoP blueprint {pop!r}")
@@ -388,7 +420,9 @@ def _wire(
         rule for rule in rules if rule.keys() & {"nodes", "physical", "components"}
     ]:
         skeleton["rules"] = inventory_rules
-    devices = _edge_devices(build_model(skeleton), designs)
+    sites = build_model(skeleton)
+    _check_parts(sites, library["components"])
+    devices = _edge_devices(sites, designs)
     _retarget_demands(demand_ends, devices)
 
     budgets: dict[str, _Budget] = {}

@@ -767,12 +767,16 @@ assert cost.power == 32
 
 `platforms` maps the `attrs.role` of a device to a platform component. Each
 device with that role gets one platform, and devices of other roles stay as
-they are. Every role in the map must match at least one device.
+they are.
 
-`optics` maps `local_role->remote_role` to the optic at the local end. Every
-pair in the map must occur on a wire between sites, and unless the map is
-empty, every such wire with positive capacity needs an assignment at both
-ends. An optic must have a positive `attrs.capacity` in the model's rate unit.
+`optics` maps `local_role->remote_role` to the optic at the local end of a wire
+between sites. Unless the map is empty, every such wire with positive capacity
+needs an assignment at both ends. An optic must have a positive
+`attrs.capacity` in the model's rate unit.
+
+`fabric_optics` has the same form and replaces the optics on the links inside
+sites, which have `attrs.kind: fabric`. An end whose pair is not in the map
+keeps the optics of its design.
 
 Each end gets the smallest whole number of optics that covers the capacity of
 the wire. At 800 Gb/s per optic, a wire of 1601 Gb/s needs three at each end.
@@ -793,8 +797,45 @@ platform or wire the site with more devices.
 A wire with zero capacity in both directions gets no optics and adds no cost
 for them. If such a wire still has an optic once all rules of the model have
 been applied, either written explicitly or as the default optic of a platform,
-the step refuses it and names the wire and the device. The capacities of wires
-and the optics inside sites stay unchanged.
+the step refuses it and names the wire and the device. A fabric link with zero
+capacity keeps the optics of its design. The capacities of wires stay
+unchanged.
+
+### One table for several designs
+
+The variants of a study can have different devices: a PoP of one router has no
+spines. By default the step refuses a role or pair in its maps that matches
+nothing in the model, which also catches a misspelt name. With `unused: allow`
+it ignores such entries, so that all variants can share one table:
+
+```yaml
+- wiring: {pop: $pop}
+- equipment:
+    platforms: {core: CoreRouter, leaf: LeafRouter, spine: SpineRouter}
+    optics:
+      'core->core': 800G-ZR+
+      'leaf->leaf': 800G-ZR+
+    fabric_optics:
+      'leaf->spine': 1600G-2xDR4
+    unused: allow
+```
+
+The names of components are still checked, and a wire between sites without an
+optic in the map is still refused. A misspelt role in `platforms` is not: its
+devices get no platform and add no cost. The value can come from `vars`, like
+every other option.
+
+### Optics inside a site
+
+The step counts the optics of `fabric_optics` in the same way as those of
+`optics`: a fabric link of 3200 Gb/s needs two optics of 1600 at an end, or 32
+of 100. The ports that they take are then checked against the platform.
+
+A design states the optics of a link once for all of its copies, and the step
+changes that statement. It must be on the link itself, beside `ends`, as one
+optic for both ends or as one under the name of each end. A link without optics
+gets those that the map names. The step refuses a map that would need different
+optics where the design has a single statement.
 
 ## Place ports and line cards
 
@@ -839,10 +880,12 @@ The step places these conditions on a wire that it rewrites:
 ### Line cards
 
 Without `ports_per_card` the ports belong to no card. The parameter maps names
-of platform components, each installed on at least one device, to the number
-of ports on one of their cards. Devices with other platforms get no cards. The
-ports of a device fill its cards in the order of the wire names, so the order
-in which wires are declared does not matter.
+of platform components to the number of ports on one of their cards. Each must
+be installed on at least one device. With `unused: allow`, as in
+[`equipment`](#one-table-for-several-designs), it is enough that the model
+defines the component. Devices with other platforms get no cards. The ports of
+a device fill its cards in the order of the wire names, so the order in which
+wires are declared does not matter.
 
 A card is a place inside the location of the device, and the ports on it end
 there, while the device stays where it was. Losing a card therefore takes down
@@ -875,6 +918,15 @@ All devices except the spines have `attrs.edge: true` and can end a wire to
 another site. The internal links have `attrs.kind: fabric` and state the
 optics at each end. The library assigns no platforms and does not connect
 sites.
+
+The library defines two optics, `800G-DR4` with `attrs.capacity: 800` and
+`1600G-2xDR4` with 1600. To use your own price and power, define a component of
+the same name in the `components` of the model. It replaces the one of the
+library as a whole. Its `attrs.capacity` must be the same, because the designs
+state how many optics each end has. `wiring` refuses any other capacity, and a
+component that states none. A part of another capacity needs a name of its own
+and is selected with [`fabric_optics`](#optics-inside-a-site), which counts the
+optics again.
 
 You can also use the library in a model that you write by hand. Save this as
 `site.yml`:

@@ -19,7 +19,7 @@ from netlab_model import (
     select,
 )
 
-from ._equipment import _check_fit, _site_wires
+from ._equipment import _allows_unused, _check_fit, _site_wires, _wire_rule
 from ._numeric import decimal
 from ._recipe import Step
 from ._sizing import _CORRIDOR
@@ -112,10 +112,6 @@ def _remove_via(
                 "not inside a node or blueprint"
             )
     return [(i, rule) for i, rule in enumerate(rules) if i not in emptied]
-
-
-def _wire_rule(name: str, a: str, b: str, settings: _Document) -> _Document:
-    return {"links": f"/{name}", "match": {"ends": [f"/{a}", f"/{b}"]}, "set": settings}
 
 
 def _reads_carrier(
@@ -283,7 +279,9 @@ def _place_ports(
     *,
     port_size: int | float = 800,
     ports_per_card: dict[str, int] | None = None,
+    unused: str = "refuse",
 ) -> Model:
+    allow_unused = _allows_unused(unused)
     if (
         type(port_size) not in (int, float)
         or (isinstance(port_size, float) and not isfinite(port_size))
@@ -307,8 +305,11 @@ def _place_ports(
         for use in installed
         if use.link is None
     }
-    if unused := layouts.keys() - set(platforms.values()):
-        raise ValueError(f"ports_per_card has no installed platforms: {sorted(unused)}")
+    idle = layouts.keys() - set(platforms.values())
+    if allow_unused:
+        idle -= set(model.components.addresses)
+    if idle:
+        raise ValueError(f"ports_per_card has no installed platforms: {sorted(idle)}")
     size = decimal(port_size)
     wires = sorted(
         (

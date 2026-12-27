@@ -2,6 +2,7 @@
 
 from collections import Counter
 from copy import deepcopy
+from importlib.resources import files
 from itertools import combinations, product
 from pathlib import Path
 from random import Random
@@ -16,6 +17,8 @@ from netlab_model import (
     attach,
     build_model,
     cause_labels,
+    installed_equipment,
+    model_cost,
     model_document,
     read_model,
     resolved_network,
@@ -954,6 +957,72 @@ def test_existing_packaged_definition_is_reused_and_conflict_is_refused(edge):
         str(error.value)
         == "blueprints definition 'single_router' conflicts with the site library"
     )
+
+
+def _library_parts():
+    resource = files("netlab_topogen").joinpath("site_blueprints.yml")
+    return yaml.safe_load(resource.read_bytes())["components"]
+
+
+def _with_part(attrs, rule=None):
+    start = _pair(3200)
+    part = {"capex": 7, "power": 1, "power_max": 2}
+    start["components"] = {"800G-DR4": {**part, **({"attrs": attrs} if attrs else {})}}
+    if rule is not None:
+        start["rules"] = [
+            {"components": "800G-DR4", "set": {"attrs.capacity": rule}},
+        ]
+    return start
+
+
+def test_a_part_of_the_model_sets_the_price_of_the_library_part():
+    start = _with_part({"capacity": 800})
+    model, _ = _wire(start, pop=CLOS)
+    parts = model_document(model)["components"]
+    assert parts["800G-DR4"] == start["components"]["800G-DR4"]
+    assert parts["1600G-2xDR4"] == _library_parts()["1600G-2xDR4"]
+    # 2 sites, 64 fabric links of 3200 each: 4 parts at the leaf, 2 at the spine.
+    cost = model_cost(model)
+    assert sum(use.count for use in cost.apart) == 2 * 64 * (4 + 2)
+    supplied, _ = _wire(_with_part({}, rule=800), pop=CLOS)
+    assert model_cost(supplied).apart == cost.apart
+
+
+@pytest.mark.parametrize("pop", [SINGLE, CLOS])
+@pytest.mark.parametrize(
+    ("start", "states"),
+    [
+        (_with_part({"capacity": 100}), "attrs.capacity 100"),
+        (_with_part({"capacity": 1600}), "attrs.capacity 1600"),
+        (_with_part({}, rule=100), "attrs.capacity 100"),
+        (_with_part({}), "no attrs.capacity"),
+    ],
+    ids=["smaller", "larger", "by-rule", "unstated"],
+)
+def test_a_part_of_another_capacity_does_not_replace_the_library_part(
+    pop, start, states
+):
+    with pytest.raises(ValueError) as error:
+        _wire(start, pop=pop)
+    assert str(error.value) == (
+        f"component '800G-DR4' has {states}, but the site library counts its "
+        "optics for 800. Write attrs.capacity: 800, or give this part another "
+        "name and select it with fabric_optics in the equipment step"
+    )
+
+
+def test_library_optics_carry_the_links_of_each_design():
+    for design in (CLOS, DRAGONFLY, CUSTOM):
+        model, _ = _wire(_pair(16 * 21 * 100), pop=design)
+        sizes = {
+            name: part["attrs"]["capacity"] for name, part in _library_parts().items()
+        }
+        rates = model.links.effective("capacity").value
+        ends = [use for use in installed_equipment(model) if use.link is not None]
+        assert ends
+        for use in ends:
+            size = sizes[model.components.addresses[use.component]]
+            assert use.count * size == rates.value_at(use.link)
 
 
 def test_docs_wiring_example():

@@ -5,7 +5,12 @@ from copy import deepcopy
 from pathlib import Path
 
 import pytest
-from netlab_model import build_model, model_cost, model_document
+from netlab_model import (
+    build_model,
+    installed_equipment,
+    model_cost,
+    model_document,
+)
 
 from netlab_topogen import equipment, run, wiring
 from tests.netlab_topogen.five_metros import BUILT_METROS, five_metro_sites
@@ -330,6 +335,183 @@ def test_equipment_refuses_unused_assignment_names(params, message):
         _set_device_roles(document, "peer")
     with pytest.raises(ValueError, match=message):
         _equip(document, **params)
+
+
+def _fabric(model):
+    """Count the fabric optics by role, component and number at one end."""
+    kinds = model.links.effective("attrs.kind").value
+    roles = model.nodes.effective("attrs.role").value
+    names = model.components.addresses
+    return Counter(
+        (roles.value_at(use.node), names[use.component], use.count)
+        for use in installed_equipment(model)
+        if use.link is not None and kinds.value_at(use.link) == "fabric"
+    )
+
+
+_ONE_TABLE = {
+    "platforms": {"core": "Chassis", "leaf": "Chassis", "spine": "Chassis"},
+    "optics": {"core->core": "Short", "leaf->leaf": "Short"},
+    "fabric_optics": {
+        "leaf->leaf": "Wide",
+        "leaf->spine": "Wide",
+        "spine->leaf": "Short",
+    },
+}
+
+
+@pytest.mark.parametrize(
+    ("design", "devices", "fabric"),
+    [
+        (SINGLE, 2, {}),
+        (CLOS, 40, {("leaf", "Wide", 2): 128, ("spine", "Short", 4): 128}),
+        # Two sites with 21 + 21 links of 800, so one Wide at each of 168 ends.
+        (DRAGONFLY, 42, {("leaf", "Wide", 1): 168}),
+        # Two sites with 24 links of 3200 and 16 of 800.
+        (CUSTOM, 32, {("leaf", "Wide", 2): 96, ("leaf", "Wide", 1): 64}),
+    ],
+)
+def test_one_table_equips_every_site_design(design, devices, fabric):
+    document = _wire(3200, pop=design)
+    model = _equip(document, **_ONE_TABLE, unused="allow")
+    platforms = [use for use in installed_equipment(model) if use.link is None]
+    assert len(platforms) == devices
+    assert _fabric(model) == fabric
+    with pytest.raises(ValueError, match="for roles|for role pairs"):
+        _equip(document, **_ONE_TABLE)
+    with pytest.raises(ValueError, match="for roles|for role pairs"):
+        _equip(document, **_ONE_TABLE, unused="refuse")
+
+
+def test_unused_entries_leave_the_model_as_without_them():
+    document = _wire(1600)
+    extra = {
+        "platforms": {**_PLATFORMS, "leaf": "Chassis"},
+        "optics": {**_OPTICS, "leaf->core": "Wide"},
+        "fabric_optics": {"leaf->spine": "Wide"},
+    }
+    allowed = _equip(document, **extra, unused="allow")
+    exact = _equip(document, platforms=_PLATFORMS, optics=_OPTICS)
+    assert model_document(allowed) == model_document(exact)
+    extra["platforms"]["leaf"] = "Nothing"
+    with pytest.raises(ValueError, match=r"unknown components: \['Nothing'\]"):
+        _equip(document, **extra, unused="allow")
+
+
+@pytest.mark.parametrize("unused", ["ignore", True, None])
+def test_unused_has_two_values(unused):
+    with pytest.raises(ValueError, match="unused must be 'refuse' or 'allow'"):
+        _equip(_wire(1600), platforms=_PLATFORMS, unused=unused)
+
+
+def test_a_wire_without_a_named_optic_is_refused_when_unused_is_allowed():
+    with pytest.raises(ValueError, match="no optic mapping for 'leaf->leaf'"):
+        _equip(_wire(3200, pop=CLOS), optics=_OPTICS, unused="allow")
+
+
+def test_an_optic_of_another_capacity_changes_the_number_of_optics():
+    document = _wire(3200, pop=CLOS)
+    kept = {("leaf", "800G-DR4", 4): 128, ("spine", "1600G-2xDR4", 2): 128}
+    assert _fabric(build_model(document)) == kept
+    document["components"]["Slow"] = {"attrs": {"capacity": 100, "ports": 1}}
+    slow = _equip(document, fabric_optics={"leaf->spine": "Slow"})
+    # 32 optics of 100 carry the 3200 of a link. The spine keeps its own.
+    assert _fabric(slow) == {
+        ("leaf", "Slow", 32): 128,
+        ("spine", "1600G-2xDR4", 2): 128,
+    }
+    # A leaf has 4 fabric links: 128 sockets instead of 16.
+    document["components"]["Chassis"]["attrs"] = {"ports": 127}
+    _equip(document, platforms={"leaf": "Chassis"})
+    with pytest.raises(ValueError, match=r"leaf\[1\]' needs 128 ports.*127 available"):
+        _equip(
+            document,
+            platforms={"leaf": "Chassis"},
+            fabric_optics={"leaf->spine": "Slow"},
+        )
+
+
+def _fabric_link(roles, **link):
+    return {
+        "components": deepcopy(_COMPONENTS),
+        "network": {
+            "nodes": {name: {"attrs": {"role": role}} for name, role in roles.items()},
+            "links": {"f": {"capacity": 1600, "attrs": {"kind": "fabric"}, **link}},
+        },
+    }
+
+
+@pytest.mark.parametrize(
+    "ends", [["L", "S"], ["S", "L"], ["/L", "/S"], [{"nodes": "L"}, "S"]]
+)
+def test_one_end_changes_where_a_design_states_one_optic_for_both(ends):
+    document = _fabric_link(
+        {"L": "leaf", "S": "spine"},
+        ends=ends,
+        hardware={"component": "Short", "count": 2},
+    )
+    model = _equip(document, fabric_optics={"leaf->spine": "Wide"})
+    assert _fabric(model) == {("leaf", "Wide", 1): 1, ("spine", "Short", 2): 1}
+
+
+def test_a_fabric_link_without_optics_gets_those_of_the_table():
+    document = _fabric_link({"L": "leaf", "S": "spine"}, ends=["L", "S"])
+    assert _fabric(_equip(document, fabric_optics={"leaf->spine": "Short"})) == {
+        ("leaf", "Short", 2): 1
+    }
+
+
+def test_zero_fabric_link_keeps_the_optics_of_the_design():
+    document = _fabric_link(
+        {"L": "leaf", "S": "spine"},
+        ends=["L", "S"],
+        capacity=0,
+        hardware={"component": "Short", "count": 2},
+    )
+    model = _equip(document, fabric_optics={"leaf->spine": "Wide"})
+    assert _fabric(model) == {("leaf", "Short", 2): 1, ("spine", "Short", 2): 1}
+
+
+def test_optics_stated_once_for_different_needs_are_refused():
+    # Members of one family have different roles, and share one statement.
+    document = _fabric_link({}, ends=["r", "S"])
+    document["network"]["nodes"] = {
+        "r": {"count": 2},
+        "S": {"attrs": {"role": "spine"}},
+    }
+    document["rules"] = [
+        {"nodes": "/r[1]", "set": {"attrs.role": "leaf"}},
+        {"nodes": "/r[2]", "set": {"attrs.role": "border"}},
+    ]
+    link = document["network"]["links"]["f"]
+    link["hardware"] = {"r": {"component": "Short", "count": 2}}
+    both = {"leaf->spine": "Wide", "border->spine": "Wide"}
+    assert sum(_fabric(_equip(document, fabric_optics=both)).values()) == 2
+    for optics in ({"leaf->spine": "Wide"}, {**both, "border->spine": "Short"}):
+        with pytest.raises(ValueError, match="states these optics once for several"):
+            _equip(document, fabric_optics=optics)
+
+
+def test_optics_from_a_rule_are_not_replaced():
+    document = _fabric_link({"L": "leaf", "S": "spine"}, ends=["L", "S"])
+    document["rules"] = [{"links": "/f", "set": {"hardware": {"component": "Short"}}}]
+    with pytest.raises(ValueError, match="only optics that the link itself states"):
+        _equip(document, fabric_optics={"leaf->spine": "Wide"})
+
+
+@pytest.mark.parametrize(
+    ("optics", "message"),
+    [
+        ({"core->core": "Wide"}, r"no fabric links for role pairs: \['core->core'\]"),
+        ({"leaf->spine": "Nothing"}, r"unknown components: \['Nothing'\]"),
+        ({"leaf->spine": "Chassis"}, "needs a finite positive attrs.capacity"),
+        ({"leaf": "Wide"}, "Expected optic endpoint mapping"),
+        ({"leaf->spine": ""}, "fabric_optics must map nonempty names"),
+    ],
+)
+def test_fabric_optics_are_checked(optics, message):
+    with pytest.raises(ValueError, match=message):
+        _equip(_wire(3200, pop=CLOS), fabric_optics=optics)
 
 
 def test_fabric_inventory_is_not_rewritten():

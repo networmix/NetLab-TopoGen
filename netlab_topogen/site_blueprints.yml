@@ -1,9 +1,11 @@
 components:
   800G-DR4:
+    attrs: {capacity: 800}
     capex: 3000
     power: 16
     power_max: 18
   1600G-2xDR4:
+    attrs: {capacity: 1600}
     capex: 5500
     power: 25
     power_max: 28
