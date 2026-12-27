@@ -329,7 +329,9 @@ def read_links(
             lat, lon = _coordinates(*map(str, places[name]), first[name])
             node["attrs"] = {"lat": float(lat), "lon": float(lon)}
         else:
-            missing.append(MissingMeasurement("nodes", name, "coordinates", first[name]))
+            missing.append(
+                MissingMeasurement("nodes", name, "coordinates", first[name])
+            )
     return LinkList(
         {"network": {"nodes": nodes, "links": links}, "units": {"rate": "Gb/s"}},
         tuple(missing),
