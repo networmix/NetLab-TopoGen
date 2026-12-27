@@ -20,6 +20,9 @@ data centres one uncertain growth factor. Misspelt names in equipment maps, whic
   `split_over_pops: even` for a controller that uses every PoP of a city, or
   `ecmp` to keep the capacities.
   See [Traffic of a city with several PoPs](docs/recipes.md#traffic-of-a-city-with-several-pops).
+- **Census geography**. Every road junction has its coordinates, so a map draws
+  the roads without gaps. Before, a junction whose place followed from the road
+  lengths was written as `{}`. The generated file and its digest change.
 - **Traffic recipes**. **BREAKING** In the `traffic` step, change `model: hose`
   to `model: random_hose` and rename the optional `hose` settings block to
   `random_hose`. Each sample draws one symmetric matrix. The same seed and

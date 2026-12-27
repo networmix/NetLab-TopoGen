@@ -423,9 +423,9 @@ def test_census_tags_only_cities_as_metros(fork_archives):
     }
     assert set(junctions) == {"junction-1", "junction-2"}
     # The routes to b and c part at y. x lies on the straight road from a to y.
-    assert junctions["junction-1"] == {}
-    assert junctions["junction-2"].keys() == {"attrs"}
-    assert junctions["junction-2"]["attrs"].keys() == {"lat", "lon"}
+    for row in junctions.values():
+        assert row.keys() == {"attrs"}
+        assert row["attrs"].keys() == {"lat", "lon"}
 
 
 @pytest.mark.parametrize("name", ["$Oak", "$Oak, TX", "Oak $5"])
@@ -1218,15 +1218,14 @@ def test_joined_segments_keep_length_delay_cities_and_shape():
             assert row.keys() == {"ends", "length", "attrs"}
             assert row["attrs"].keys() <= {"kind", "metros"}
     assert _ground(joined)["corridor-1-2-0", ("metro-m-4",)] == 4
-    assert _places(joined) == _places(separate)
-    # Every place with coordinates is still on the road, so a map shows the bend.
+    # Every place has coordinates, and those left are still on the road.
+    assert {} not in [*separate.values(), *joined.values()]
     ends = {end for row in joined.values() if "length" in row for end in row["ends"]}
-    assert ends == _places(joined).keys()
-    # Only junctions without coordinates disappear, and no name changes its meaning.
-    assert {} not in joined.values()
-    assert {
-        name for name in separate if name not in joined and "ends" not in separate[name]
-    } == {name for name, row in separate.items() if row == {}}
+    assert ends == _places(joined).keys() < _places(separate).keys()
+    # The fork and the bend stay, so a map shows the same roads.
+    points = sorted({*main, *side} - {metro[2] for metro in metros})
+    for corner in ((9000.0, 0.0), (9000.0, 3000.0)):
+        assert f"junction-{points.index(corner) + 1}" in joined
     for name in separate.keys() & joined.keys():
         assert separate[name] == joined[name] or "segments" in separate[name]
     lengths = [joined[part]["length"] for part in joined["corridor-1-2-0"]["segments"]]

@@ -27,7 +27,8 @@ if TYPE_CHECKING:
     from ._corridors import CorridorPath, PathId
     from ._metro_clusters import MetroCluster
 
-# A map of a country shows 500 m as less than a pixel.
+# A map of a country shows 500 m as less than a pixel. Segments join only where a map
+# can do without the junction between them.
 _PLACE_TOLERANCE_M = 500
 _ARCHIVE_NAMES = ("uac_polygons", "tiger_roads", "conus_boundary")
 
@@ -121,7 +122,7 @@ def _joined(
     """Find the runs of two or more road edges that become one segment.
 
     `roads` gives the length and the metros of each edge that may be joined.
-    Edges join at a point without coordinates. Such a point is no fork and no
+    Edges join at a point that is not in `located`. Such a point is no fork and no
     centre, so every corridor that takes one of its two edges takes the other.
     A run is as long as `limit` allows and lists its edges in travel order.
     """
@@ -208,15 +209,6 @@ def _physical(
         point: (lon, lat) if point in centres else (round(lon, 5), round(lat, 5))
         for point, (lon, lat) in coordinates.items()
     }
-    lengths = {
-        edge: float(sum(part[1] for part in pieces) * units_per_kilometre)
-        for edge, pieces in divided.items()
-    }
-    # A new boundary can change interpolation along either neighbouring stretch.
-    anchors = centres | {
-        point for edge, pieces in divided.items() if len(pieces) > 1 for point in edge
-    }
-    located = places_to_keep(lengths, coordinates, written, anchors, _PLACE_TOLERANCE_M)
     for metro in sorted(metros, key=lambda metro: metro.metro_id):
         name = metro_names[metro.metro_id]
         radius = decimal(float(metro.radius))
@@ -233,6 +225,20 @@ def _physical(
     run_of: dict[_Edge, list[_Edge]] = {}
     joints = set()
     if max_joined_length is not None:
+        lengths = {
+            edge: float(sum(part[1] for part in pieces) * units_per_kilometre)
+            for edge, pieces in divided.items()
+        }
+        # A new boundary can change interpolation along either neighbouring stretch.
+        anchors = centres | {
+            point
+            for edge, pieces in divided.items()
+            if len(pieces) > 1
+            for point in edge
+        }
+        located = places_to_keep(
+            lengths, coordinates, written, anchors, _PLACE_TOLERANCE_M
+        )
         roads = {
             edge: pieces[0][1:]
             for edge, pieces in divided.items()
@@ -244,16 +250,10 @@ def _physical(
     # Joining removes junctions and renames none.
     names = {point: f"junction-{i}" for i, point in enumerate(junctions, start=1)}
     places.update(names)
-    # Model reads runs of equal shape together, so the located places come first.
     for point in junctions:
-        if point in located:
+        if point not in joints:
             lon, lat = written[point]
             physical[names[point]] = {"attrs": {"lat": lat, "lon": lon}}
-    physical.update(
-        (names[point], {})
-        for point in junctions
-        if point not in located and point not in joints
-    )
 
     carriers = {}
     for i, (u, v) in enumerate(sorted(used_edges), start=1):

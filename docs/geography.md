@@ -206,16 +206,10 @@ lengths of cables within the city from it.
 Only roads and access fibres that a corridor uses are written. A city centre
 that lies on a road vertex needs no access fibre and has none.
 
-Road junctions are named `junction-N`. A junction has coordinates where a map
-needs them to draw the roads: at every fork and at the bends that matter. The
-others are written as `{}`. To place one of them, follow the road both ways to
-the nearest places with coordinates, take the junction's share of the road
-length between them, and go that share of the great circle from one to the
-other. The point is within 500 m of the junction, including the rounding of
-written coordinates to five decimal places (at most 0.8 m per point). Which
-junctions have coordinates depends on the roads that are kept and not on the
-order of the corridors. Lengths are measured in the projected plane, so the
-great circle between two written places can be longer than the stored length.
+Road junctions are named `junction-N`. Each has its coordinates, rounded to five
+decimal places (at most 0.8 m per point). Lengths are measured in the projected
+plane, so the great circle between two written places can be longer than the
+stored length.
 
 ### Join road segments
 
@@ -229,8 +223,9 @@ corridors:
   max_joined_length: 25
 ```
 
-Segments that meet at a junction without coordinates are then joined into
-segments of at most this length. A segment that is already longer stays as it
+Segments are then joined into segments of at most this length, where a map can do
+without the junction between them: at no fork, and at no bend that moves the road
+by more than 500 m. A segment that is already longer stays as it
 is. The junctions between joined segments disappear, and everything else keeps
 its name.
 
@@ -241,7 +236,7 @@ Joining keeps the following:
   `attrs.metros` are joined
 - the delay of a corridor, if all segments that were joined have the same
   `delay_per_length`
-- all places with coordinates, so a map shows the same roads
+- the forks and the bends that matter, so a map shows the same roads
 - the corridors that a cut takes down: all corridors on a joined segment use
   the whole of it
 
