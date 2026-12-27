@@ -708,6 +708,8 @@ def test_other_routing_needs_a_stated_split(domain, message, later):
     assert message in str(error.value)
     assert "split_over_pops: even" in str(error.value)
     assert error.value.__notes__ == [f"recipe[{0 if later else 1}]['sizing']"]
+    # A step that has returned can only be refused by the type of the error.
+    assert isinstance(error.value, Refused) is later
     for split in ("even", "ecmp"):
         _, record = size(split_over_pops=split)
         entry = record[0 if later else 1]

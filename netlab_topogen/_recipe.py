@@ -412,8 +412,10 @@ def _check_assumptions(model: Model, record: Sequence[StepRecord]) -> None:
             try:
                 check_assumed_split(model, parameters, recorded)
             except ValueError as exc:
-                _locate_error(exc, index, entry["name"])
-                raise
+                # The step has returned, so only the type says that its input is refused.
+                error = Refused((Refusal("invalid-recipe", str(exc)),))
+                _locate_error(error, index, entry["name"])
+                raise error from exc
 
 
 def run(
