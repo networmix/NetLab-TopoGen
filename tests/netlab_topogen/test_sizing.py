@@ -6,9 +6,17 @@ from itertools import permutations
 from pathlib import Path
 
 import pytest
-from netlab_model import Model, Refused, build_model, model_document
+from netlab_model import (
+    Model,
+    Refused,
+    build_model,
+    model_document,
+    resolved_network,
+)
 
-from netlab_topogen import add, run, sites, sizing
+from netlab_topogen import Step, add, run, sites, sizing
+from netlab_topogen._site_routes import domains_of
+from netlab_topogen._site_split import _recorded
 
 ROOT = Path(__file__).resolve().parents[2]
 STEPS = {"sizing": sizing, "sites": sites, "add": add}
@@ -798,20 +806,86 @@ def test_later_domains_that_close_a_way_are_refused():
     _then(start, domains)
 
 
-def test_no_checkpoint_has_domains_that_contradict_sizing():
+def test_a_later_rule_that_gives_a_domain_a_controller_is_refused():
+    start = _two_cities(3)
+    start["domains"] = {"all": {"nodes": "**"}}
+    rule = {"domains": "all", "set": {"forwarding": CONTROLLER}}
+    later = {"add": {"rules": [rule]}}
+    for recipe in ([{"sizing": EXACT}, later], [later, {"sizing": EXACT}]):
+        with pytest.raises(ValueError, match="domain 'all' has routing 'centralized"):
+            run(recipe, steps=STEPS, start=build_model(start))
+    stated = {"sizing": {**EXACT, "split_over_pops": "even"}}
+    sized, _ = run([stated, later], steps=STEPS, start=build_model(start))
+    assert _some(sized, "p1", "p2", "p3") == (8, 8, 8)
+
+
+def test_a_run_that_continues_from_a_checkpoint_knows_the_domains_of_sizing():
+    start = _two_cities(2)
+    start["network"]["links"]["A1"]["metric"] = {"A/dc": 1, "A/pop[1]": 100}
+    domains = {"all": {"nodes": "**", "forwarding": {"routing": "open_r"}}}
     seen = []
-    recipe = [
-        {"sizing": {}},
-        {"add": {"domains": {"wan": {"nodes": "**", "forwarding": CONTROLLER}}}},
-    ]
-    with pytest.raises(ValueError, match="sizing assumes ECMP"):
+    with pytest.raises(ValueError, match="in another way than sizing assumed"):
         run(
-            recipe,
+            [{"sizing": EXACT}, {"add": {"domains": domains}}],
             steps=STEPS,
-            start=build_model(_asymmetric()),
-            checkpoint=lambda model, record: seen.append(len(record)),
+            start=build_model(start),
+            checkpoint=lambda model, record: seen.append((model, record[:])),
         )
-    assert seen == [1]
+    model, record = seen[-1]
+    with pytest.raises(ValueError, match="in another way than sizing assumed"):
+        run([], steps=STEPS, start=model, prefix=record)
+
+
+def _shut(model):
+    document = model_document(model)
+    del document["network"]["links"]["p1"]
+    return build_model(document)
+
+
+@pytest.mark.parametrize(
+    "step",
+    [
+        {"add": {"rules": [{"links": "A2", "set": {"metric": 1}}]}},
+        {"add": {"rules": [{"links": "A1", "set": {"metric": 0}}]}},
+        {"add": {"rules": [{"demands": "default/d", "set": {"scale": 2}}]}},
+        {"shut": {}},
+    ],
+)
+def test_a_later_change_of_the_network_or_the_demand_is_accepted(step):
+    start = _two_cities(2)
+    for i in (1, 2):
+        del start["network"]["links"][f"A{i}"]["metric"]
+    start["domains"] = {"all": {"nodes": "**", "forwarding": {"routing": "open_r"}}}
+    steps = {**STEPS, "shut": Step(_shut, writes=("network.links",))}
+    _, record = run([{"sizing": EXACT}, step], steps=steps, start=build_model(start))
+    assert record[0]["assumptions"]["domains"] == {
+        "all": {
+            "nodes": ["A/dc", "A/pop[1]", "A/pop[2]", "B/dc", "B/pop[1]", "B/pop[2]"],
+            "transit": False,
+            "open_r": True,
+        }
+    }
+
+
+def test_routers_that_replace_a_site_stay_in_its_domains():
+    model = build_model(
+        {
+            "network": {
+                "nodes": {"A": {"nodes": {"r1": {}, "r2": {}}}, "B": {}, "C": {}},
+                "links": {},
+            },
+            "domains": {
+                "one": {"nodes": ["A/**"], "forwarding": WEIGHTED},
+                "two": {"nodes": ["B"], "forwarding": WEIGHTED},
+            },
+        }
+    )
+    now = domains_of(model, resolved_network(model))
+    then = {
+        "one": {"nodes": ["A"], "transit": False, "open_r": False},
+        "two": {"nodes": ["B"], "transit": False, "open_r": False},
+    }
+    assert _recorded(then, now) == now
 
 
 def test_disconnected_dc_cannot_borrow_a_route_from_its_pop():

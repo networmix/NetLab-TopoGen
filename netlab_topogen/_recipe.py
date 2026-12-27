@@ -402,14 +402,15 @@ def check_records(
         raise ValueError(f"{where}: output_digest does not match the model")
 
 
-def _check_assumptions(
-    before: Model, after: Model, record: Sequence[StepRecord]
-) -> None:
+def _check_assumptions(model: Model, record: Sequence[StepRecord]) -> None:
     for index, entry in enumerate(record):
         parameters = entry["parameters"]
         if "assumptions" in entry and parameters.get(OPTION) is None:
+            recorded = cast(
+                Mapping[str, _Parameters], entry["assumptions"].get("domains", {})
+            )
             try:
-                check_assumed_split(before, after, parameters)
+                check_assumed_split(model, parameters, recorded)
             except ValueError as exc:
                 _locate_error(exc, index, entry["name"])
                 raise
@@ -429,8 +430,8 @@ def run(
     Each step receives the model of the previous one. The first receives ``start``,
     or an empty model without it. ``run`` checks the form of all entries before it
     calls the first step, as ``check_recipe`` does, and refuses a step that changes
-    a section outside its ``writes``. It also refuses a step whose routing domains
-    divide the traffic in another way than ``sizing`` assumed without being told. The
+    a section outside its ``writes``. It also refuses a final model whose routing
+    divides the traffic in another way than ``sizing`` assumed without being told. The
     last record also has the failure pools of the final model.
 
     To continue an earlier run, pass the remaining entries, the model it returned as
@@ -494,7 +495,6 @@ def run(
                     )
                 answer = step._answer(model, after, record, recorded)
                 output_digest = document_digest
-                routed_before = None
                 if after is not model:
                     if document is None:
                         document = cast(_Document, model_document(model))
@@ -502,15 +502,11 @@ def run(
                     _check_writes(document, next_document, step.writes)
                     if origins is not None:
                         origins.remember(document, next_document, position, file)
-                    if document.get("domains") != next_document.get("domains"):
-                        routed_before = model
                     model, document = after, next_document
                     output_digest = _written_digest(model)
             except Exception as exc:
                 _locate_error(exc, index, name)
                 raise
-            if routed_before is not None:
-                _check_assumptions(routed_before, model, record)
             record.append(
                 {
                     "name": name,
@@ -525,6 +521,7 @@ def run(
             if checkpoint is not None:
                 checkpoint(model, record)
         if record:
+            _check_assumptions(model, record)
             last = record[-1]
             try:
                 last["failure_pools"] = failure_pools(model)

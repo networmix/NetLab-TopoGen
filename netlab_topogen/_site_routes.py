@@ -23,6 +23,7 @@ class Domains:
     of: Mapping[str, frozenset[str]]
     transit: frozenset[str]
     open_r: bool
+    routers: tuple[str, ...]
 
 
 @dataclass(frozen=True, slots=True)
@@ -64,6 +65,7 @@ def domains_of(model: Model, network: RequestNetwork) -> Domains:
         {node: frozenset(found) for node, found in of.items()},
         frozenset(names[one.row] for one in network.routing_domains if one.transit),
         whole and uses_open_r(model, network.routing_domains[0].row),
+        tuple(model.nodes.addresses[int(row)] for row in network.leaves),
     )
 
 

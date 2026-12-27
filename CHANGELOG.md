@@ -14,8 +14,8 @@ data centres one uncertain growth factor. Misspelt names in equipment maps, whic
 ### Changed
 
 - **Sizing for a controller**: **BREAKING** `sizing` without `split_over_pops`
-  assumes ECMP by metric, and a recipe is refused if its routing domains, also those
-  of a later step, divide the traffic in another way. Before, the capacities silently
+  assumes ECMP by metric, and a recipe is refused if the routing of the finished
+  model divides the traffic in another way. Before, the capacities silently
   fitted ECMP, which can leave a PoP with little capacity. State `split_over_pops: even` for a
   controller that uses every PoP of a city, or `by_metric` to keep the capacities.
   See [Traffic of a city with several PoPs](docs/recipes.md#traffic-of-a-city-with-several-pops).

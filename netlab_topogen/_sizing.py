@@ -16,6 +16,7 @@ from ._site_split import (
     BY_METRIC,
     EVEN,
     OPTION,
+    assumed_domains,
     check_split,
     refuse_other_routing,
     refuse_partial_open_r,
@@ -281,7 +282,16 @@ class _SizingStep(Step):
         record: Sequence[StepRecord],
         parameters: Mapping[str, object],
     ) -> _StepAnswer:
-        return {"assumptions": {OPTION: parameters.get(OPTION) or BY_METRIC}}
+        if (split := parameters.get(OPTION)) is not None:
+            return {"assumptions": {OPTION: split}}
+        # The finished model is compared with these domains.
+        domains = assumed_domains(after)
+        return {
+            "assumptions": {
+                OPTION: BY_METRIC,
+                **({"domains": domains} if domains else {}),
+            }
+        }
 
 
 sizing: Step = _SizingStep(

@@ -518,17 +518,26 @@ the routing domains do something else with the traffic that was sized:
   the larger of the two metrics of a link, and a domain without `transit` closes a
   route.
 
-Each step that changes `domains` after sizing is checked in the same way. The check
-computes both divisions on the network of that step and compares them. Demands of
-zero do not count, and every routing metric must be positive. It is a refusal and not a warning, because the capacities would
-fit another routing than the one that every later answer uses.
+The finished model is checked in the same way, so it does not matter how a later step
+sets the routing, in `domains` or with `rules`. The check divides the traffic of that
+model with its own domains and with those that sizing found, and compares the two.
+Demands of zero do not count, and every routing metric must be positive. It is a
+refusal and not a warning, because the capacities would fit another routing than the
+one that every later answer uses.
+
+The capacities belong to the network and the demand at the step `sizing`. A later step
+can change a metric, remove a link or change the demand, for example to study how the
+sized network copes, and nothing is refused or sized again. If the capacities are to
+fit the change, put `sizing` after that step. Otherwise, check the finished model with
+a `placement` question.
 
 A value that you write is accepted with any routing. Use this to compare several
 kinds of routing on the same capacities, and check the result with a `placement`
 question. For example, ECMP can overload a network sized with `even`.
 
 The record of the step has the value used in `assumptions`, whether you wrote it
-or not, for example `{"split_over_pops": "by_metric"}`.
+or not, for example `{"split_over_pops": "by_metric"}`. Without the parameter it also
+has the routing `domains` of the sized model, with which the finished one is compared.
 
 ### Capacity of each link
 
