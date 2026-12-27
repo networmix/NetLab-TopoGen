@@ -147,7 +147,7 @@ and a file `SHA256SUMS` with the digest and name of each, one per line.
 ## Read a list of links
 
 `read_links(data, format="csv")` takes UTF-8 bytes or text and returns a model
-draft in `Imported.document`. A CSV row has source, target and optional
+draft in `LinkList.document`. A CSV row has source, target and optional
 capacity. A header fixes these columns, including for a node named `link` or
 `node`. For whitespace-separated text use
 `format="text"`. Use `node NYC 40 -74` to state coordinates and `link A B 10`
@@ -159,6 +159,7 @@ uses Gb/s, as do the CSV and text inputs. The reader refuses rates that
 cannot be represented exactly by a model number.
 
 A supplied `places` mapping gives coordinates by exact node name where the
-file gives none. `Imported.missing` lists each absent capacity or coordinate
-pair with its input line. Complete missing capacities before building the
-model. An invalid row raises `LinkImportError` with its input line.
+file gives none. Each `MissingMeasurement` in `LinkList.missing` gives the
+input line of an absent capacity or coordinate pair. Complete missing capacities
+before building the model. An invalid row raises `LinkImportError` with its
+input line.

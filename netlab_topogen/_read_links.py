@@ -30,8 +30,8 @@ class LinkImportError(ValueError):
 
 
 @dataclass(frozen=True, slots=True)
-class MissingLinkFact:
-    """A missing measurement on a node or link of the imported model."""
+class MissingMeasurement:
+    """A measurement absent from the source list of links."""
 
     kind: str
     address: str
@@ -40,11 +40,11 @@ class MissingLinkFact:
 
 
 @dataclass(frozen=True, slots=True)
-class Imported:
-    """A model draft and the measurements its source did not give."""
+class LinkList:
+    """A list of links read into a model draft, with its missing measurements."""
 
     document: dict[str, Any]
-    missing: tuple[MissingLinkFact, ...]
+    missing: tuple[MissingMeasurement, ...]
 
 
 def _number(text: str, line: int, field: str) -> Fraction:
@@ -269,7 +269,7 @@ def read_links(
     *,
     format: str,
     places: Mapping[str, tuple[int | float, int | float]] | None = None,
-) -> Imported:
+) -> LinkList:
     """Read CSV, text or GML into a model draft and list its missing facts.
 
     Link rows give two ends and an optional rate in Gb/s. GML `LinkSpeedRaw`
@@ -289,7 +289,7 @@ def read_links(
     nodes: dict[str, dict] = {}
     links: dict[str, dict] = {}
     first: dict[str, int] = {}
-    missing: list[MissingLinkFact] = []
+    missing: list[MissingMeasurement] = []
     rows = _gml_records(data) if format == "gml" else _records(data, format)
     for line, a, endpoint, rate in rows:
         _node_name(a, line)
@@ -312,7 +312,7 @@ def read_links(
         name = f"link-{len(links) + 1}"
         link: dict = {"ends": [a, b]}
         if rate is None:
-            missing.append(MissingLinkFact("links", name, "capacity", line))
+            missing.append(MissingMeasurement("links", name, "capacity", line))
         elif rate < 0:
             raise LinkImportError(line, "capacity must be nonnegative")
         else:
@@ -329,8 +329,8 @@ def read_links(
             lat, lon = _coordinates(*map(str, places[name]), first[name])
             node["attrs"] = {"lat": float(lat), "lon": float(lon)}
         else:
-            missing.append(MissingLinkFact("nodes", name, "coordinates", first[name]))
-    return Imported(
+            missing.append(MissingMeasurement("nodes", name, "coordinates", first[name]))
+    return LinkList(
         {"network": {"nodes": nodes, "links": links}, "units": {"rate": "Gb/s"}},
         tuple(missing),
     )

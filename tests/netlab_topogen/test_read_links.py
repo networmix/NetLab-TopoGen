@@ -23,6 +23,8 @@ def test_invalid_import_is_located(text: str, format: str, line: int) -> None:
 
 def test_text_distinguishes_coordinates_from_links() -> None:
     imported = tg.read_links("node NYC 40 -74\nNYC B\nlink B C 10", format="text")
+    assert isinstance(imported, tg.LinkList)
+    assert all(isinstance(item, tg.MissingMeasurement) for item in imported.missing)
     network = imported.document["network"]
     assert network["nodes"]["NYC"] == {"attrs": {"lat": 40, "lon": -74}}
     assert "capacity" not in network["links"]["link-1"]
