@@ -50,6 +50,10 @@ data centres one uncertain growth factor. Misspelt names in equipment maps, whic
 
 ### Added
 
+- **Fewer road segments**: the setting `corridors.max_joined_length` of
+  `geography_from_census` joins neighbouring road segments up to a length. Lengths,
+  cities and all places with coordinates stay. Failure laws that depend on the number
+  of segments change. See [join road segments](docs/geography.md#join-road-segments).
 - **More capacity on chosen links**: the step `augment` multiplies the capacity of
   links between `sizing` and `wiring`. Its record lists each raised link with its
   capacity before and after. See

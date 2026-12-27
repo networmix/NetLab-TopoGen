@@ -79,6 +79,11 @@
           "type": "number",
           "minimum": 0,
           "description": "Maximum road distance for proposed nearest pairs in the model length unit."
+        },
+        "max_joined_length": {
+          "type": "number",
+          "exclusiveMinimum": 0,
+          "description": "Join road segments that meet at a junction without coordinates, up to this length in the model length unit. Without it, no segments are joined. Joining changes failure laws that count segments."
         }
       }
     },
