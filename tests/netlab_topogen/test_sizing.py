@@ -1,5 +1,6 @@
 """Check site-link provisioning through the model recipe API."""
 
+import json
 from copy import deepcopy
 from itertools import permutations
 from pathlib import Path
@@ -7,10 +8,10 @@ from pathlib import Path
 import pytest
 from netlab_model import Model, Refused, build_model, model_document
 
-from netlab_topogen import run, sites, sizing
+from netlab_topogen import add, run, sites, sizing
 
 ROOT = Path(__file__).resolve().parents[2]
-STEPS = {"sizing": sizing, "sites": sites}
+STEPS = {"sizing": sizing, "sites": sites, "add": add}
 
 
 def _demand(source, destination, rate):
@@ -413,9 +414,15 @@ def test_written_model_scale_at_the_whole_demand_boundary(scale, budget):
         ),
         ({"keep_base": 1}, "keep_base must be a boolean", ValueError),
         (
+            {"split_over_pops": "equal"},
+            "split_over_pops must be 'by_metric' or 'even', got 'equal'",
+            ValueError,
+        ),
+        (
             {"enabled": False},
             "unknown option 'enabled'. Step 'sizing' accepts matrix, quantum, "
-            "headroom, dc_to_pop_factor, intra_metro_factor, keep_base.",
+            "headroom, dc_to_pop_factor, intra_metro_factor, keep_base, "
+            "split_over_pops.",
             TypeError,
         ),
     ],
@@ -536,8 +543,146 @@ def test_sizing_follows_the_nearer_pop_even_with_two_equal_corridors():
         "line2": 10,
     }
     start["domains"]["wan"]["forwarding"]["routing"] = "centralized_te"
-    with pytest.raises(ValueError, match="ECMP"):
-        _size(start)
+    even = {**dict.fromkeys(("A1", "B1", "A2", "B2"), 50), "line1": 50, "line2": 50}
+    sized, (record,) = _size(
+        start, headroom=1, dc_to_pop_factor=0, split_over_pops="even"
+    )
+    assert _capacities(sized) == even
+    assert record["assumptions"] == {"split_over_pops": "even"}
+
+
+def test_even_split_uses_only_pops_with_the_shortest_route_between_cities():
+    links = {
+        "near": _link("A/pop[1]", "B/pop[1]", metric=5),
+        "far": _link("A/pop[2]", "B/pop[2]", metric=6),
+        "cross": _link("B/pop[1]", "B/pop[2]", kind="intra_metro", metric=9),
+    }
+    for city in "AB":
+        for i in (1, 2):
+            links[f"{city}{i}"] = _link(
+                f"{city}/dc", f"{city}/pop[{i}]", kind="dc_to_pop", metric=4 - i
+            )
+    start = _document(links, {"d": _demand("A/dc", "B/dc", 100)}, pops=2)
+    options = {"dc_to_pop_factor": 0, "intra_metro_factor": 0, "headroom": 1}
+    sized, _ = _size(start, split_over_pops="even", **options)
+    # The direct link into B's data centre beats the detour over its other PoP.
+    assert _capacities(sized) == {
+        **dict.fromkeys(links, 10),
+        **dict.fromkeys(("A1", "near", "B1"), 100),
+    }
+
+
+def test_even_split_gives_the_capacities_of_the_interconnect_study():
+    # 25 US cities with two PoPs each, seed 11. The last column is the capacity that
+    # the study was made with, when sizing routed between whole cities.
+    data = json.loads((Path(__file__).parent / "us25_two_pops.json").read_text())
+    nodes, links, expected = {}, {}, {}
+    for a, b, metric, base, capacity in data["links"]:
+        name = f"{a}:{b}".translate(str.maketrans("/", "-", "[]"))
+        inside = a.split("/")[0] == b.split("/")[0]
+        kind = "dc_to_pop" if a.endswith("/dc") else "intra_metro"
+        links[name] = _link(
+            a,
+            b,
+            metric=metric,
+            base=base,
+            kind=kind if inside else "inter_metro_corridor",
+        )
+        expected[name] = capacity
+        nodes |= dict.fromkeys((a.split("/")[0], b.split("/")[0]))
+    with_dc = data["cities_with_dc"]
+    model, _ = run(
+        [{"sites": {"pops": 2, "dc_at": with_dc}}],
+        steps=STEPS,
+        start=build_model(
+            {
+                "physical": {
+                    city: {"attrs": {"kind": "metro", "radius": 10}} for city in nodes
+                }
+            }
+        ),
+    )
+    start = model_document(model)
+    start["network"]["links"] = links
+    start["demands"] = {
+        "default": {
+            "demands": {
+                f"{a}-{b}": _demand(f"{a}/dc", f"{b}/dc", rate)
+                for one, other, rate in data["rates"]
+                for a, b in ((one, other), (other, one))
+            }
+        }
+    }
+    study = {
+        "headroom": 1.3,
+        "quantum": 3200,
+        "dc_to_pop_factor": 1.1,
+        "intra_metro_factor": 0.8,
+    }
+    assert _capacities(_size(start, split_over_pops="even", **study)[0]) == expected
+    by_metric = _capacities(_size(start, **study)[0])
+    assert by_metric["atlanta-dc:atlanta-pop1"] == 60800
+    assert by_metric["atlanta-dc:atlanta-pop2"] == 25600
+
+
+CONTROLLER = {"routing": "centralized_te"}
+WEIGHTED = {"routing": "shortest_paths", "multipath": False}
+MESHES = {
+    "forwarding": {"routing": "shortest_paths"},
+    "meshes": {"all": {"demands": "**", "count": 1, "routing": "centralized_te"}},
+}
+
+
+@pytest.mark.parametrize(
+    ("domain", "message"),
+    [
+        ({"forwarding": CONTROLLER}, "routing 'centralized_te'"),
+        ({"forwarding": WEIGHTED}, "without equal shares over all shortest paths"),
+        (MESHES, "has meshes"),
+    ],
+)
+@pytest.mark.parametrize("later", [False, True])
+def test_other_routing_needs_a_stated_split(domain, message, later):
+    start = _asymmetric()
+    domains = {"wan": {"nodes": "**", **domain}}
+    recipe = [{"add": {"domains": domains}}]
+
+    def size(**params):
+        steps = [{"sizing": params}]
+        entries = steps + recipe if later else recipe + steps
+        return run(entries, steps=STEPS, start=build_model(start))
+
+    with pytest.raises(ValueError, match="domain 'wan' has") as error:
+        size()
+    assert message in str(error.value)
+    assert "split_over_pops: even" in str(error.value)
+    assert error.value.__notes__ == [f"recipe[{0 if later else 1}]['sizing']"]
+    for split in ("even", "by_metric"):
+        _, record = size(split_over_pops=split)
+        entry = record[0 if later else 1]
+        assert entry["assumptions"] == {"split_over_pops": split}
+
+
+def test_a_later_controller_is_found_in_a_continued_run():
+    model, record = _size(_asymmetric())
+    assert record[0]["assumptions"] == {"split_over_pops": "by_metric"}
+
+    def go_on(nodes):
+        domains = {"wan": {"nodes": nodes, "forwarding": CONTROLLER}}
+        entry = {"add": {"domains": domains}}
+        run([entry], steps=STEPS, start=model, prefix=record)
+
+    with pytest.raises(ValueError, match="sizing assumes ECMP") as error:
+        go_on("A/**")
+    assert error.value.__notes__ == ["recipe[0]['sizing']"]
+    # The data centre sends none of the traffic that was sized.
+    go_on("A/dc")
+
+
+def test_a_later_ecmp_domain_fits_the_assumption():
+    domain = {"nodes": "**", "forwarding": {"routing": "shortest_paths"}}
+    recipe = [{"sizing": {}}, {"add": {"domains": {"wan": domain}}}]
+    run(recipe, steps=STEPS, start=build_model(_asymmetric()))
 
 
 def test_disconnected_dc_cannot_borrow_a_route_from_its_pop():

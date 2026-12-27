@@ -13,6 +13,12 @@ data centres one uncertain growth factor. Misspelt names in equipment maps, whic
 
 ### Changed
 
+- **Sizing for a controller**: **BREAKING** `sizing` without `split_over_pops`
+  assumes ECMP by metric, and a recipe is refused if a later step gives the source
+  of the traffic another routing. Before, the capacities silently fitted ECMP, which
+  can leave a PoP with little capacity. State `split_over_pops: even` for a
+  controller that uses every PoP of a city, or `by_metric` to keep the capacities.
+  See [Traffic of a city with several PoPs](docs/recipes.md#traffic-of-a-city-with-several-pops).
 - **Traffic recipes**. **BREAKING** In the `traffic` step, change `model: hose`
   to `model: random_hose` and rename the optional `hose` settings block to
   `random_hose`. Each sample draws one symmetric matrix. The same seed and
@@ -58,6 +64,10 @@ data centres one uncertain growth factor. Misspelt names in equipment maps, whic
   `geography_from_census` joins neighbouring road segments up to a length. Lengths,
   cities and all places with coordinates stay. Failure laws that depend on the number
   of segments change, and so do rules that select segments by their length. See [join road segments](docs/geography.md#join-road-segments).
+- **Even division over PoPs**: `split_over_pops: even` in `sizing` divides the
+  traffic of a city equally over its PoPs with equally long routes between cities.
+  It accepts a model with a controller, meshes or any other routing. The record of
+  the step has the division used in `assumptions`.
 - **More capacity on chosen links**: the step `augment` multiplies the capacity of
   links between `sizing` and `wiring`. Its record lists each raised link with its
   capacity before and after. See

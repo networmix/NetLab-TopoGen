@@ -29,6 +29,7 @@ from netlab_model import (
 
 from ._add import Origins, insert
 from ._failure_pools import FailurePools, failure_pools
+from ._site_split import check_assumed_split
 
 _Document = dict[str, object]
 _Parameters = Mapping[str, object]
@@ -147,6 +148,7 @@ class CapacityChange(TypedDict):
 class _StepAnswer(TypedDict):
     augmented_links: NotRequired[dict[str, CapacityChange]]
     unused_names: NotRequired[dict[str, list[str]]]
+    assumptions: NotRequired[dict[str, object]]
 
 
 class StepRecord(_StepAnswer):
@@ -161,7 +163,7 @@ class StepRecord(_StepAnswer):
 
 
 _IS_DIGEST = re.compile("sha256:[0-9a-f]{64}").fullmatch
-_RESULTS = ("failure_pools", "augmented_links", "unused_names")
+_RESULTS = ("failure_pools", "augmented_links", "unused_names", "assumptions")
 
 
 def _digest(data: bytes) -> str:
@@ -414,8 +416,9 @@ def run(
     Each step receives the model of the previous one. The first receives ``start``,
     or an empty model without it. ``run`` checks the form of all entries before it
     calls the first step, as ``check_recipe`` does, and refuses a step that changes
-    a section outside its ``writes``. The last record also has the failure pools of
-    the final model.
+    a section outside its ``writes``. It also refuses a final model whose routing
+    contradicts what ``sizing`` assumed without being told. The last record also has
+    the failure pools of the final model.
 
     To continue an earlier run, pass the remaining entries, the model it returned as
     ``start`` and its records as ``prefix``. The records must form a chain that ends
@@ -503,6 +506,13 @@ def run(
             document_digest = output_digest
             if checkpoint is not None:
                 checkpoint(model, record)
+        for index, entry in enumerate(record):
+            if "assumptions" in entry:
+                try:
+                    check_assumed_split(model, entry["parameters"])
+                except ValueError as exc:
+                    _locate_error(exc, index, entry["name"])
+                    raise
         if record:
             last = record[-1]
             try:
