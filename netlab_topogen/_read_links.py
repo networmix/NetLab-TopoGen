@@ -69,8 +69,15 @@ def _coordinates(lat: str, lon: str, line: int) -> tuple[Fraction, Fraction]:
     return a, b
 
 
-def _scalar(value: Fraction) -> int | Fraction:
-    return value.numerator if value.denominator == 1 else value
+def _scalar(value: Fraction, line: int) -> int | float:
+    if value.denominator == 1:
+        return value.numerator
+    number = float(value)
+    if Fraction(repr(number)) != value:
+        raise LinkImportError(
+            line, "capacity cannot be represented exactly as a model number"
+        )
+    return number
 
 
 def _node_name(name: str, line: int) -> str:
@@ -79,9 +86,10 @@ def _node_name(name: str, line: int) -> str:
     return name
 
 
-def _csv_rows(text: str) -> Iterator[tuple[int, list[str]]]:
+def _csv_rows(text: str) -> Iterator[tuple[int, list[str], int | None]]:
     reader = csv.reader(io.StringIO(text, newline=""), strict=True)
     first = True
+    width = None
     while True:
         line = reader.line_num + 1
         try:
@@ -96,27 +104,32 @@ def _csv_rows(text: str) -> Iterator[tuple[int, list[str]]]:
             first = False
             header = [value.lower() for value in row]
             if header in (["source", "target"], ["source", "target", "capacity"]):
+                width = len(header)
                 continue
-        yield line, row
+        yield line, row, width
 
 
-def _text_rows(text: str) -> Iterator[tuple[int, list[str]]]:
+def _text_rows(text: str) -> Iterator[tuple[int, list[str], None]]:
     for line, source in enumerate(text.splitlines(), 1):
         try:
             row = shlex.split(source, comments=True)
         except ValueError as error:
             raise LinkImportError(line, str(error)) from error
         if row:
-            yield line, row
+            yield line, row, None
 
 
 def _records(text: str, format: str):
     rows = _csv_rows(text) if format == "csv" else _text_rows(text)
-    for line, row in rows:
-        if len(row) == 4 and row[0] == "node":
-            yield line, row[1], _coordinates(*row[2:], line), None
+    for line, row, width in rows:
+        if width is not None and len(row) > width:
+            raise LinkImportError(line, "more columns than the CSV header")
+        if width is None and row[0] == "node":
+            if len(row) != 4:
+                raise LinkImportError(line, "expected node NAME LAT LON")
+            yield line, row[1], _coordinates(row[2], row[3], line), None
             continue
-        explicit = len(row) >= 3 and row[0] == "link"
+        explicit = width is None and row[0] == "link"
         if explicit:
             row = row[1:]
         if (
@@ -206,6 +219,7 @@ def _gml_records(text: str):
         if not isinstance(body, list):
             raise LinkImportError(line, f"expected a list for {key}")
         values = {}
+        places = {}
         for at, name, value in body:
             name = name.lower()
             if name in {
@@ -220,7 +234,15 @@ def _gml_records(text: str):
                 if name in values or not isinstance(value, str):
                     raise LinkImportError(at, f"expected one scalar {name}")
                 values[name] = value
+                places[name] = at
         if key == "edge":
+            speed = values.pop("linkspeedraw", None)
+            if speed is not None:
+                at = places["linkspeedraw"]
+                rate = _number(speed, at, "LinkSpeedRaw") / 10**9
+                if rate < 0:
+                    raise LinkImportError(at, "capacity must be nonnegative")
+                values["capacity"] = _scalar(rate, at)
             edges.append((line, values))
             continue
         identifier = values.get("id")
@@ -239,9 +261,7 @@ def _gml_records(text: str):
     for line, edge in edges:
         if edge.get("source") not in nodes or edge.get("target") not in nodes:
             raise LinkImportError(line, "edge names an unknown or missing node id")
-        speed = edge.get("linkspeedraw")
-        rate = None if speed is None else _number(speed, line, "LinkSpeedRaw") / 10**9
-        yield line, nodes[edge["source"]], nodes[edge["target"]], rate
+        yield line, nodes[edge["source"]], nodes[edge["target"]], edge.get("capacity")
 
 
 def read_links(
@@ -296,7 +316,9 @@ def read_links(
         elif rate < 0:
             raise LinkImportError(line, "capacity must be nonnegative")
         else:
-            link["capacity"] = _scalar(rate)
+            link["capacity"] = (
+                _scalar(rate, line) if isinstance(rate, Fraction) else rate
+            )
         links[name] = link
     if not links:
         raise LinkImportError(1, "no links in the input")

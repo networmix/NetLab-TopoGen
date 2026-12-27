@@ -148,14 +148,15 @@ and a file `SHA256SUMS` with the digest and name of each, one per line.
 
 `read_links(data, format="csv")` takes UTF-8 bytes or text and returns a model
 draft in `Imported.document`. A CSV row has source, target and optional
-capacity. A header can name these columns. For whitespace-separated text use
+capacity. A header fixes these columns, including for a node named `link` or
+`node`. For whitespace-separated text use
 `format="text"`. Use `node NYC 40 -74` to state coordinates and `link A B 10`
 to mark a link explicitly when the row would be ambiguous.
 
 For undirected `format="gml"`, a node takes its label or its ID and can state
 `Latitude` and `Longitude`. `LinkSpeedRaw` gives bits per second. The draft
-uses Gb/s, as do the CSV and text inputs. Fractional rates retain their exact
-value. Use Model's `number_text` to write them to YAML.
+uses Gb/s, as do the CSV and text inputs. The reader refuses rates that
+cannot be represented exactly by a model number.
 
 A supplied `places` mapping gives coordinates by exact node name where the
 file gives none. `Imported.missing` lists each absent capacity or coordinate
