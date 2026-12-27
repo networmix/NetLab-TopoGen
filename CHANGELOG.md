@@ -64,7 +64,7 @@ data centres one uncertain growth factor. Misspelt names in equipment maps, whic
   [generate or replay traffic](docs/recipes.md#generate-or-replay-traffic).
 - **One equipment table for several designs**: with `unused: allow`, `equipment`
   and `ports` ignore roles, pairs and platforms that a variant of a study does not
-  have. See
+  have. The record of the step lists them in `unused_names`. See
   [one table for several designs](docs/recipes.md#one-table-for-several-designs).
 - **Optics inside sites**: `fabric_optics` in `equipment` replaces the optics of a
   site design by role pair, counts them for the capacity of the links and checks

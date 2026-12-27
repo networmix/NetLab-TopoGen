@@ -862,6 +862,31 @@ def test_start_from_saved_or_passed_model_yields_the_same_final_bytes(tmp_path):
         assert record == full_record
 
 
+def test_a_step_may_replace_the_last_map_read_from_vars():
+    # Model then writes `attrs.kind` of every other section as `attrs: {kind: ...}`.
+    start = {
+        "vars": {"optic": {"component": "Short", "count": 2}},
+        "components": {"Short": {"capex": 1, "attrs.size": 2, "attrs": {"kind": "x"}}},
+        "physical": {"place": {"attrs.kind": "site"}},
+        "network": {
+            "nodes": {"A": {}, "B": {}},
+            "links": {"ab": {"ends": ["A", "B"], "capacity": 1, "hardware": "$optic"}},
+        },
+    }
+
+    def refit(model, place):
+        document = model_document(model)
+        document["network"]["links"]["ab"]["hardware"] = {"component": "Short"}
+        document["physical"]["place"] = {"attrs": {"kind": place}}
+        return build_model(document)
+
+    steps = {"refit": Step(refit, writes=("network.links",))}
+    model = build_model(start)
+    run([{"refit": {"place": "site"}}], steps=steps, start=model)
+    with pytest.raises(ValueError, match="undeclared write to section 'physical'"):
+        run([{"refit": {"place": "hub"}}], steps=steps, start=model)
+
+
 @pytest.mark.parametrize("suffix", [[], LINKS], ids=["empty", "step"])
 def test_resume_refuses_start_with_a_different_written_digest(suffix):
     _, prefix = run(GEOGRAPHY, steps=STEPS)
@@ -881,6 +906,7 @@ def test_resume_refuses_start_with_a_different_written_digest(suffix):
         (0, {"input_digests": None}, "input_digests must map names"),
         (0, {"parameters": {1: 2}}, "parameters must map names"),
         (1, {"failure_pools": []}, "failure_pools must map names"),
+        (0, {"unused_names": ["cor"]}, "unused_names must map names"),
         (0, {"name": " "}, "record[0]: expected a nonempty step name"),
         (0, {"note": "x"}, "record[0]: unknown field 'note'"),
     ],

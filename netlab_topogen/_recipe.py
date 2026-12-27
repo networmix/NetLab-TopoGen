@@ -106,7 +106,11 @@ class Step:
                 raise TypeError(message)
 
     def _answer(
-        self, before: Model, after: Model, record: Sequence[StepRecord]
+        self,
+        before: Model,
+        after: Model,
+        record: Sequence[StepRecord],
+        parameters: _Parameters,
     ) -> _StepAnswer:
         """What the step adds to its record, given the entries before it."""
         return {}
@@ -142,6 +146,7 @@ class CapacityChange(TypedDict):
 
 class _StepAnswer(TypedDict):
     augmented_links: NotRequired[dict[str, CapacityChange]]
+    unused_names: NotRequired[dict[str, list[str]]]
 
 
 class StepRecord(_StepAnswer):
@@ -156,7 +161,7 @@ class StepRecord(_StepAnswer):
 
 
 _IS_DIGEST = re.compile("sha256:[0-9a-f]{64}").fullmatch
-_RESULTS = ("failure_pools", "augmented_links")
+_RESULTS = ("failure_pools", "augmented_links", "unused_names")
 
 
 def _digest(data: bytes) -> str:
@@ -205,6 +210,35 @@ def _same(before: object, after: object, *, mapping_order: bool = True) -> bool:
     return type(before) is type(after) and before == after
 
 
+def _nested(value: object) -> object:
+    """Write `attrs.kind: x` as `attrs: {kind: x}`, at every level.
+
+    A model that reads a map or a list from `vars` keeps the form of its source.
+    Once nothing reads one, all its sections are written in the nested form.
+    """
+    if isinstance(value, (list, tuple)):
+        return [_nested(item) for item in value]
+    if not isinstance(value, Mapping):
+        return value
+    result: dict[object, object] = {}
+    for key, item in value.items():
+        item = _nested(item)
+        steps = key.split(".") if isinstance(key, str) else [key]
+        for step in reversed(steps[1:]):
+            item = {step: item}
+        _merge(result, steps[0], item)
+    return result
+
+
+def _merge(fields: dict[object, object], key: object, value: object) -> None:
+    old = fields.get(key)
+    if isinstance(old, dict) and isinstance(value, dict):
+        for name, item in value.items():
+            _merge(old, name, item)
+    else:
+        fields[key] = value
+
+
 def _check_writes(
     before: Mapping[str, object],
     after: Mapping[str, object],
@@ -239,7 +273,7 @@ def _check_writes(
             if old is _MISSING and isinstance(new, Mapping) and new:
                 _check_writes({}, new, writes, child_prefix)
                 continue
-        if not _same(old, new):
+        if not _same(old, new) and not _same(_nested(old), _nested(new)):
             raise ValueError(f"undeclared write to section {section!r}")
 
 
@@ -442,7 +476,7 @@ def run(
                     raise TypeError(
                         f"a step must return a Model, got {type(after).__name__}"
                     )
-                answer = step._answer(model, after, record)
+                answer = step._answer(model, after, record, recorded)
                 output_digest = document_digest
                 if after is not model:
                     if document is None:

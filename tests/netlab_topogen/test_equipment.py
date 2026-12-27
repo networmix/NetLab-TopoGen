@@ -398,6 +398,32 @@ def test_unused_entries_leave_the_model_as_without_them():
         _equip(document, **extra, unused="allow")
 
 
+def test_the_record_names_the_entries_that_match_nothing():
+    document = _wire(1600)
+
+    def record(**params):
+        recipe = [{"equipment": params}]
+        _, (entry,) = run(recipe, start=build_model(document), steps=_STEPS)
+        return entry.get("unused_names")
+
+    table = {
+        "platforms": {"cor": "Chassis", "spine": "Chassis"},
+        "optics": {**_OPTICS, "leaf->core": "Wide"},
+        "fabric_optics": {"spine->leaf": "Wide", "leaf->spine": "Wide"},
+    }
+    assert record(**table, unused="allow") == {
+        "platforms": ["cor", "spine"],
+        "optics": ["leaf->core"],
+        "fabric_optics": ["leaf->spine", "spine->leaf"],
+    }
+    assert record(platforms={**_PLATFORMS, "cor": "Chassis"}, unused="allow") == {
+        "platforms": ["cor"]
+    }
+    exact = {"platforms": _PLATFORMS, "optics": _OPTICS}
+    assert record(**exact, unused="allow") is None
+    assert record(**exact) is None
+
+
 @pytest.mark.parametrize("unused", ["ignore", True, None])
 def test_unused_has_two_values(unused):
     with pytest.raises(ValueError, match="unused must be 'refuse' or 'allow'"):
@@ -452,6 +478,66 @@ def test_one_end_changes_where_a_design_states_one_optic_for_both(ends):
     )
     model = _equip(document, fabric_optics={"leaf->spine": "Wide"})
     assert _fabric(model) == {("leaf", "Wide", 1): 1, ("spine", "Short", 2): 1}
+
+
+@pytest.mark.parametrize(
+    ("link", "values"),
+    [
+        ({"hardware": "$optic"}, {"optic": {"component": "Short", "count": 2}}),
+        (
+            {"hardware": "$optics"},
+            {"optics": {e: {"component": "Short", "count": 2} for e in "LS"}},
+        ),
+        ({"hardware": {"component": "$part", "count": 2}}, {"part": "Short"}),
+        ({"ends": "$ends"}, {"ends": ["S", "L"]}),
+        ({"ends": ["$first", "S"]}, {"first": "L"}),
+        ({"ends": ["$first", "S"]}, {"first": {"nodes": "/L"}}),
+        (
+            {"ends": "$ends", "hardware": "$optics"},
+            {
+                "ends": ["L", "S"],
+                "optics": {e: {"component": "Short", "count": 2} for e in "LS"},
+            },
+        ),
+    ],
+    ids=["hardware", "by-end", "component", "ends", "end", "end-form", "both"],
+)
+def test_a_design_can_state_its_link_through_vars(link, values):
+    link = {"ends": ["L", "S"], "hardware": {"component": "Short", "count": 2}, **link}
+    document = {**_fabric_link({"L": "leaf", "S": "spine"}, **link), "vars": values}
+    assert _fabric(build_model(document)) == {
+        ("leaf", "Short", 2): 1,
+        ("spine", "Short", 2): 1,
+    }
+    one = _equip(document, fabric_optics={"leaf->spine": "Wide"})
+    assert _fabric(one) == {("leaf", "Wide", 1): 1, ("spine", "Short", 2): 1}
+    both = _equip(
+        document, fabric_optics={"leaf->spine": "Wide", "spine->leaf": "Wide"}
+    )
+    assert _fabric(both) == {("leaf", "Wide", 1): 1, ("spine", "Wide", 1): 1}
+
+
+def test_an_address_with_a_named_step_can_keep_one_optic():
+    document = _fabric_link({"S": "spine"}, ends=["$rack/L", "S"])
+    document["vars"] = {"rack": "east"}
+    nodes = {"L": {"attrs.role": "leaf"}}
+    document["network"]["nodes"]["east"] = {"nodes": nodes}
+    document["network"]["links"]["f"]["hardware"] = {"component": "Short", "count": 2}
+    model = _equip(document, fabric_optics={"leaf->spine": "Wide"})
+    assert _fabric(model) == {("leaf", "Wide", 1): 1, ("spine", "Short", 2): 1}
+
+
+def test_an_optic_shared_through_vars_changes_only_on_the_fabric_link():
+    document = _fabric_link(
+        {"L": "leaf", "S": "spine"}, ends=["L", "S"], hardware="$optic"
+    )
+    document["vars"] = {"optic": {"component": "Short", "count": 2}}
+    other = {"ends": ["L", "S"], "capacity": 1600, "hardware": "$optic"}
+    document["network"]["links"]["g"] = other
+    model = _equip(document, fabric_optics={"leaf->spine": "Wide"})
+    after = model_document(model)
+    assert after["vars"] == document["vars"]
+    assert after["network"]["links"]["g"] == other
 
 
 def test_a_fabric_link_without_optics_gets_those_of_the_table():

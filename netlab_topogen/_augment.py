@@ -111,7 +111,11 @@ def _capacities(model: Model) -> dict[str, Capacity]:
 
 class _AugmentStep(Step):
     def _answer(
-        self, before: Model, after: Model, record: Sequence[StepRecord]
+        self,
+        before: Model,
+        after: Model,
+        record: Sequence[StepRecord],
+        parameters: Mapping[str, object],
     ) -> _StepAnswer:
         old = {} if after is before else _capacities(before)
         new = {} if after is before else _capacities(after)

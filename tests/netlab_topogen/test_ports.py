@@ -216,6 +216,9 @@ def test_one_layout_table_serves_models_without_some_platforms():
     allowed = _step(document, ports_per_card=layouts, unused="allow")
     exact = _step(document, ports_per_card={"CoreRouter": 32})
     assert model_document(allowed) == model_document(exact)
+    recipe = [{"ports": {"ports_per_card": layouts, "unused": "allow"}}]
+    _, (entry,) = run(recipe, start=build_model(document), steps={"ports": ports})
+    assert entry["unused_names"] == {"ports_per_card": ["SpareRouter"]}
     with pytest.raises(ValueError, match=r"ports_per_card.*\['Ruter'\]"):
         _step(document, ports_per_card={**layouts, "Ruter": 32}, unused="allow")
     with pytest.raises(ValueError, match="unused must be 'refuse' or 'allow'"):

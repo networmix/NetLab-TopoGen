@@ -19,9 +19,15 @@ from netlab_model import (
     select,
 )
 
-from ._equipment import _allows_unused, _check_fit, _site_wires, _wire_rule
+from ._equipment import (
+    _allows_unused,
+    _bind_named,
+    _check_fit,
+    _site_wires,
+    _wire_rule,
+)
 from ._numeric import decimal
-from ._recipe import Step
+from ._recipe import Step, StepRecord, _StepAnswer
 from ._sizing import _CORRIDOR
 
 _Document = dict[str, object]
@@ -156,16 +162,6 @@ def _carrier_rules(document: _Document) -> set[int]:
     }
 
 
-def _bind_named(value: object, variables: Mapping[str, object]) -> object:
-    if isinstance(value, str) and value.startswith("$") and value[1:] in variables:
-        return _bind_named(variables[value[1:]], variables)
-    if isinstance(value, Mapping):
-        return {key: _bind_named(item, variables) for key, item in value.items()}
-    if isinstance(value, list):
-        return [_bind_named(item, variables) for item in value]
-    return value
-
-
 def _carrier_refusal(position: int, affected: Sequence[str]) -> ValueError:
     wires = ", ".join(map(repr, affected))
     return ValueError(
@@ -273,6 +269,14 @@ def _check_healthy(before: Model, after: Model) -> None:
                 )
 
 
+def _platforms(model: Model) -> dict[str, str]:
+    return {
+        model.nodes.addresses[use.node]: model.components.addresses[use.component]
+        for use in installed_equipment(model)
+        if use.link is None
+    }
+
+
 def _place_ports(
     model: Model,
     /,
@@ -299,12 +303,7 @@ def _place_ports(
         raise ValueError("ports_per_card must map platform names to positive integers")
 
     links, places, nodes = model.links, model.physical, model.nodes
-    installed = installed_equipment(model) if layouts else ()
-    platforms = {
-        nodes.addresses[use.node]: model.components.addresses[use.component]
-        for use in installed
-        if use.link is None
-    }
+    platforms = _platforms(model) if layouts else {}
     idle = layouts.keys() - set(platforms.values())
     if allow_unused:
         idle -= set(model.components.addresses)
@@ -457,7 +456,22 @@ def _place_ports(
     return after
 
 
-ports = Step(
+class _PortsStep(Step):
+    def _answer(
+        self,
+        before: Model,
+        after: Model,
+        record: Sequence[StepRecord],
+        parameters: Mapping[str, object],
+    ) -> _StepAnswer:
+        layouts = cast(dict[str, int], parameters.get("ports_per_card") or {})
+        if not layouts or parameters.get("unused") != "allow":
+            return {}
+        idle = sorted(layouts.keys() - set(_platforms(before).values()))
+        return {"unused_names": {"ports_per_card": idle}} if idle else {}
+
+
+ports: Step = _PortsStep(
     _place_ports,
     reads=("physical", "network.nodes"),
     writes=("physical", "network.links", "rules"),

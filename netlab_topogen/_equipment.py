@@ -2,7 +2,7 @@
 
 import re
 from collections import defaultdict
-from collections.abc import Collection, Iterator, Mapping
+from collections.abc import Collection, Iterator, Mapping, Sequence
 from fractions import Fraction
 from math import ceil, isfinite
 from typing import cast
@@ -18,17 +18,19 @@ from netlab_model import (
 )
 
 from ._numeric import decimal
-from ._recipe import Step
+from ._recipe import Step, StepRecord, _StepAnswer
 from ._roles import role_optics
 from ._sizing import _KINDS
 from ._wiring import _literal_address
 
 _Document = dict[str, object]
 _KeyPath = tuple[str | int | float | Index, ...]
+_LINK_FIELDS = ("hardware", "ends")
 _Ends = tuple[str, str]
 _EndOptics = tuple[_Document | None, _Document | None]
 # The number of a copy or its variable, as in `leaf[3]` and `leaf[$i]`.
 _COPY = re.compile(r"\[[^\]]*\]")
+_VARIABLE = re.compile(r"\$([^/\[\]]+)")
 
 
 def _assignments(value: dict[str, str] | None, name: str) -> dict[str, str]:
@@ -49,16 +51,56 @@ def _allows_unused(unused: str) -> bool:
     return unused == "allow"
 
 
-def _platform_rules(
+def _bind_named(value: object, variables: Mapping[str, object]) -> object:
+    if isinstance(value, str) and value.startswith("$") and value[1:] in variables:
+        return variables[value[1:]]
+    if isinstance(value, Mapping):
+        return {key: _bind_named(item, variables) for key, item in value.items()}
+    if isinstance(value, list):
+        return [_bind_named(item, variables) for item in value]
+    return value
+
+
+def _device_roles(model: Model) -> dict[str, str]:
+    nodes = model.nodes
+    roles = nodes.effective("attrs.role").value.decode(range(len(nodes)))
+    return {
+        name: role
+        for name, role in zip(nodes.addresses, roles, strict=True)
+        if isinstance(role, str) and role
+    }
+
+
+def _unused_names(
     model: Model,
     roles: Mapping[str, str],
     platforms: Mapping[str, str],
-    *,
-    allow_unused: bool,
+    optics: Mapping[tuple[str, str], str],
+    fabric: Mapping[tuple[str, str], str],
+) -> dict[str, list[str]]:
+    """The names in each map that match nothing in the model."""
+    nodes = model.nodes
+    leaves = nodes.effective("is_leaf").value.decode(range(len(nodes)))
+    devices = zip(nodes.addresses, leaves, strict=True)
+    unused = {
+        "platforms": set(platforms) - {roles.get(n) for n, leaf in devices if leaf}
+    }
+    for option, pairs, kinds in (
+        ("optics", optics, _KINDS),
+        ("fabric_optics", fabric, ("fabric",)),
+    ):
+        found = set()
+        for _, _, a, b, _ in _site_wires(model, kinds) if pairs else ():
+            found |= {(roles.get(a), roles.get(b)), (roles.get(b), roles.get(a))}
+        unused[option] = {f"{a}->{b}" for a, b in pairs.keys() - found}
+    return {option: sorted(names) for option, names in unused.items() if names}
+
+
+def _platform_rules(
+    model: Model, roles: Mapping[str, str], platforms: Mapping[str, str]
 ) -> list[_Document]:
     nodes = model.nodes
     targets: dict[str, list[str]] = defaultdict(list)
-    unused = set(platforms)
     for node, leaf in zip(
         nodes.addresses,
         nodes.effective("is_leaf").value.decode(range(len(nodes))),
@@ -66,11 +108,7 @@ def _platform_rules(
     ):
         role = roles.get(node, "")
         if leaf and role in platforms:
-            component = platforms[role]
-            targets[component].append(f"/{node}")
-            unused.discard(role)
-    if unused and not allow_unused:
-        raise ValueError(f"platforms has no devices for roles: {sorted(unused)}")
+            targets[platforms[role]].append(f"/{node}")
     return [
         {"nodes": names, "set": {"hardware": {"component": component, "count": 1}}}
         for component, names in targets.items()
@@ -144,19 +182,12 @@ def _optic_rules(
     model: Model,
     roles: Mapping[str, str],
     optics: Mapping[tuple[str, str], str],
-    *,
-    allow_unused: bool,
 ) -> list[_Document]:
     if not optics:
         return []
     sizes = _optic_sizes(model)
     rules: list[_Document] = []
-    unused = set(optics)
     for _, name, a, b, rate in _site_wires(model):
-        a_role, b_role = roles.get(a), roles.get(b)
-        if a_role is not None and b_role is not None:
-            unused.discard((a_role, b_role))
-            unused.discard((b_role, a_role))
         if not rate:
             continue
         hardware: _Document = {}
@@ -173,27 +204,38 @@ def _optic_rules(
                 )
             hardware[f"/{local}"] = _optic(name, local, component, rate, sizes)
         rules.append(_wire_rule(name, a, b, {"hardware": hardware}))
-    if unused and not allow_unused:
-        names = sorted(f"{local}->{remote}" for local, remote in unused)
-        raise ValueError(f"optics has no site wires for role pairs: {names}")
     return rules
 
 
-def _declaration(document: _Document, path: _KeyPath) -> tuple[_Document, _Ends] | None:
-    """The record of a link and its two ends as written, if it states the optics."""
+def _bound_steps(address: str, variables: Mapping[str, object]) -> str:
+    """Fill the steps of an address that `vars` names, as in `$site/leaf`."""
+    return _VARIABLE.sub(lambda m: str(variables.get(m[1], m[0])), address)
+
+
+def _declaration(
+    document: _Document, path: _KeyPath
+) -> tuple[_Document, _Ends, _Document] | None:
+    """The record of a link, its two ends and its optics, if it states the optics.
+
+    The ends and the optics have the values of the variables that they read.
+    """
     record = document
     for key in path[:-1]:
         record = cast(dict, record)[key.position if isinstance(key, Index) else key]
-    written, ends = record.get("hardware"), record.get("ends")
+    variables = cast(Mapping[str, object], document.get("vars", {}))
+    written, ends = (_bind_named(record.get(key), variables) for key in _LINK_FIELDS)
     names = [_literal_address(end) for end in ends] if isinstance(ends, list) else []
     if path[-1] != "hardware" or len(names) != 2 or not isinstance(written, dict):
         return None
     first, second = names
     if first is None or second is None:
         return None
-    if "component" not in written and not written.keys() <= {first, second}:
-        return None
-    return record, (first, second)
+    first, second = (_bound_steps(name, variables) for name in (first, second))
+    if "component" not in written:
+        written = {_bound_steps(end, variables): use for end, use in written.items()}
+        if not written.keys() <= {first, second}:
+            return None
+    return record, (first, second), written
 
 
 def _names_end(written: str, node: str) -> bool:
@@ -204,9 +246,10 @@ def _names_end(written: str, node: str) -> bool:
     return f"/{device}".endswith(f"/{family}")
 
 
-def _state_optics(record: _Document, ends: _Ends, optics: _EndOptics) -> None:
+def _state_optics(
+    record: _Document, ends: _Ends, written: _Document, optics: _EndOptics
+) -> None:
     """Write the optics of a link beside its ends. An end with None keeps its own."""
-    written = cast(_Document, record["hardware"])
     shared = "component" in written
     if None not in optics and optics[0] == optics[1]:
         record["hardware"] = optics[0]
@@ -245,8 +288,6 @@ def _refit_fabric(
     model: Model,
     roles: Mapping[str, str],
     optics: Mapping[tuple[str, str], str],
-    *,
-    allow_unused: bool,
 ) -> Model:
     if not optics:
         return model
@@ -254,16 +295,14 @@ def _refit_fabric(
     table = model.links
     node_rows = {name: row for row, name in enumerate(model.nodes.addresses)}
     expected = _link_optics(model)
-    unused = set(optics)
     rules: list[_Document] = []
     document = cast(_Document, model_document(model))
     # Every copy of a site design shares the declarations of its links.
-    stated: dict[_KeyPath, tuple[_Document, _Ends, _EndOptics]] = {}
+    stated: dict[_KeyPath, tuple[_Document, _Ends, _Document, _EndOptics]] = {}
     for row, name, a, b, rate in _site_wires(model, ("fabric",)):
-        a_role, b_role = roles.get(a, ""), roles.get(b, "")
-        unused -= {(a_role, b_role), (b_role, a_role)}
         if not rate:
             continue
+        a_role, b_role = roles.get(a, ""), roles.get(b, "")
         part_a, part_b = optics.get((a_role, b_role)), optics.get((b_role, a_role))
         new = (
             None if part_a is None else _optic(name, a, part_a, rate, sizes),
@@ -282,7 +321,7 @@ def _refit_fabric(
         found = _declaration(document, path) if len(fact[1]) == 1 else None
         if found is None:
             raise _unplaced_optics(name)
-        record, ends = found
+        record, ends, written = found
         if new[0] != new[1]:
             # The model may list the ends of a link in the other order.
             straight, crossed = (
@@ -293,15 +332,12 @@ def _refit_fabric(
                 raise _shared_optics(name) if straight else _unplaced_optics(name)
             if crossed:
                 new = (new[1], new[0])
-        if stated.setdefault(path, (record, ends, new))[2] != new:
+        if stated.setdefault(path, (record, ends, written, new))[3] != new:
             raise _shared_optics(name)
-    if unused and not allow_unused:
-        names = sorted(f"{local}->{remote}" for local, remote in unused)
-        raise ValueError(f"fabric_optics has no fabric links for role pairs: {names}")
     if not stated and not rules:
         return model
-    for record, ends, new in stated.values():
-        _state_optics(record, ends, new)
+    for record, ends, written, new in stated.values():
+        _state_optics(record, ends, written, new)
     if rules:
         document["rules"] = [*cast(list[object], document.get("rules", [])), *rules]
     refitted = build_model(document)
@@ -372,6 +408,13 @@ def _check_fit(
             )
 
 
+_NOTHING = {
+    "platforms": "devices for roles",
+    "optics": "site wires for role pairs",
+    "fabric_optics": "fabric links for role pairs",
+}
+
+
 def _equip(
     model: Model,
     /,
@@ -389,34 +432,49 @@ def _equip(
     named = {*platforms.values(), *pairs.values(), *fabric.values()}
     if unknown := named - components:
         raise ValueError(f"unknown components: {sorted(unknown)}")
-    nodes = model.nodes
-    roles = {
-        name: role
-        for name, role in zip(
-            nodes.addresses,
-            nodes.effective("attrs.role").value.decode(range(len(nodes))),
-            strict=True,
-        )
-        if isinstance(role, str) and role
-    }
-
-    rules = (
-        _platform_rules(model, roles, platforms, allow_unused=allow_unused)
-        if platforms
-        else []
-    )
-    rules.extend(_optic_rules(model, roles, pairs, allow_unused=allow_unused))
+    roles = _device_roles(model)
+    rules = _platform_rules(model, roles, platforms) if platforms else []
+    rules.extend(_optic_rules(model, roles, pairs))
+    if not allow_unused:
+        for option, names in _unused_names(
+            model, roles, platforms, pairs, fabric
+        ).items():
+            raise ValueError(f"{option} has no {_NOTHING[option]}: {names}")
     if rules:
         document = cast(_Document, model_document(model))
         document["rules"] = [*cast(list[object], document.get("rules", [])), *rules]
         model = build_model(document)
-    model = _refit_fabric(model, roles, fabric, allow_unused=allow_unused)
+    model = _refit_fabric(model, roles, fabric)
     _check_zero_wires(model)
     _check_fit(model, {}, {})
     return model
 
 
-equipment = Step(
+class _EquipmentStep(Step):
+    def _answer(
+        self,
+        before: Model,
+        after: Model,
+        record: Sequence[StepRecord],
+        parameters: Mapping[str, object],
+    ) -> _StepAnswer:
+        # Without `allow` the step has refused every such name.
+        if parameters.get("unused") != "allow":
+            return {}
+        platforms, optics, fabric = (
+            cast(dict[str, str], parameters.get(option) or {}) for option in _NOTHING
+        )
+        unused = _unused_names(
+            before,
+            _device_roles(before),
+            platforms,
+            role_optics(optics),
+            role_optics(fabric),
+        )
+        return {"unused_names": unused} if unused else {}
+
+
+equipment: Step = _EquipmentStep(
     _equip,
     reads=("network.nodes", "components"),
     writes=("rules", "blueprints", "network.nodes", "network.links"),

@@ -114,8 +114,10 @@ SHA-256 with the prefix `sha256:`:
   of the file and does not depend on the path.
 
 The entry of an `augment` step also has
-[`augmented_links`](#raise-the-capacity-of-chosen-links), and the last entry
-of the record has `failure_pools`. These count the elements of the finished
+[`augmented_links`](#raise-the-capacity-of-chosen-links). An entry of
+`equipment` or `ports` with `unused: allow` has
+[`unused_names`](#one-table-for-several-designs) if names were left out. The
+last entry of the record has `failure_pools`. These count the elements of the finished
 model from which failure studies usually draw. Counting them adds nothing to
 the model.
 
@@ -821,9 +823,12 @@ it ignores such entries, so that all variants can share one table:
 ```
 
 The names of components are still checked, and a wire between sites without an
-optic in the map is still refused. A misspelt role in `platforms` is not: its
-devices get no platform and add no cost. The value can come from `vars`, like
-every other option.
+optic in the map is still refused. A misspelt role in `platforms` is not
+refused: its devices get no platform and add no cost. The record of the step
+therefore lists the entries that matched nothing in `unused_names`, by option,
+such as `{platforms: [cor], fabric_optics: ['leaf->spine']}`. A name that
+appears there for every variant is probably a mistake. The value of `unused`
+can come from `vars`, like every other option.
 
 ### Optics inside a site
 
@@ -833,7 +838,9 @@ of 100. The ports that they take are then checked against the platform.
 
 A design states the optics of a link once for all of its copies, and the step
 changes that statement. It must be on the link itself, beside `ends`, as one
-optic for both ends or as one under the name of each end. A link without optics
+optic for both ends or as one under the name of each end. Both fields can read
+their values from `vars`. The step then writes the new optics on the link and
+leaves the variable as it is. A link without optics
 gets those that the map names. The step refuses a map that would need different
 optics where the design has a single statement.
 
