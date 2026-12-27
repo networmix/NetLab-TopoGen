@@ -13,7 +13,7 @@ from ._numeric import decimal
 from ._recipe import Step, StepRecord, _StepAnswer
 from ._site_routes import Demands, divide, domains_of
 from ._site_split import (
-    BY_METRIC,
+    ECMP,
     EVEN,
     OPTION,
     assumed_domains,
@@ -288,7 +288,7 @@ class _SizingStep(Step):
         domains = assumed_domains(after)
         return {
             "assumptions": {
-                OPTION: BY_METRIC,
+                OPTION: ECMP,
                 **({"domains": domains} if domains else {}),
             }
         }

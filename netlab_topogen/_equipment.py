@@ -45,10 +45,12 @@ def _assignments(value: dict[str, str] | None, name: str) -> dict[str, str]:
     return value
 
 
-def _allows_unused(unused: str) -> bool:
-    if unused not in ("refuse", "allow"):
-        raise ValueError(f"unused must be 'refuse' or 'allow', got {unused!r}")
-    return unused == "allow"
+def _allows_unused(unused_names: str) -> bool:
+    if unused_names not in ("refuse", "allow"):
+        raise ValueError(
+            f"unused_names must be 'refuse' or 'allow', got {unused_names!r}"
+        )
+    return unused_names == "allow"
 
 
 def _bind_named(value: object, variables: Mapping[str, object]) -> object:
@@ -422,9 +424,9 @@ def _equip(
     platforms: dict[str, str] | None = None,
     optics: dict[str, str] | None = None,
     fabric_optics: dict[str, str] | None = None,
-    unused: str = "refuse",
+    unused_names: str = "refuse",
 ) -> Model:
-    allow_unused = _allows_unused(unused)
+    allow_unused = _allows_unused(unused_names)
     platforms = _assignments(platforms, "platforms")
     pairs = role_optics(_assignments(optics, "optics"))
     fabric = role_optics(_assignments(fabric_optics, "fabric_optics"))
@@ -459,7 +461,7 @@ class _EquipmentStep(Step):
         parameters: Mapping[str, object],
     ) -> _StepAnswer:
         # Without `allow` the step has refused every such name.
-        if parameters.get("unused") != "allow":
+        if parameters.get("unused_names") != "allow":
             return {}
         platforms, optics, fabric = (
             cast(dict[str, str], parameters.get(option) or {}) for option in _NOTHING

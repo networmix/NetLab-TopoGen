@@ -213,16 +213,16 @@ def test_one_layout_table_serves_models_without_some_platforms():
     document = _pair(3200)
     document["components"]["SpareRouter"] = {}
     layouts = {"CoreRouter": 32, "SpareRouter": 16}
-    allowed = _step(document, ports_per_card=layouts, unused="allow")
+    allowed = _step(document, ports_per_card=layouts, unused_names="allow")
     exact = _step(document, ports_per_card={"CoreRouter": 32})
     assert model_document(allowed) == model_document(exact)
-    recipe = [{"ports": {"ports_per_card": layouts, "unused": "allow"}}]
+    recipe = [{"ports": {"ports_per_card": layouts, "unused_names": "allow"}}]
     _, (entry,) = run(recipe, start=build_model(document), steps={"ports": ports})
     assert entry["unused_names"] == {"ports_per_card": ["SpareRouter"]}
     with pytest.raises(ValueError, match=r"ports_per_card.*\['Ruter'\]"):
-        _step(document, ports_per_card={**layouts, "Ruter": 32}, unused="allow")
-    with pytest.raises(ValueError, match="unused must be 'refuse' or 'allow'"):
-        _step(document, unused="ignore")
+        _step(document, ports_per_card={**layouts, "Ruter": 32}, unused_names="allow")
+    with pytest.raises(ValueError, match="unused_names must be 'refuse' or 'allow'"):
+        _step(document, unused_names="ignore")
 
 
 @pytest.mark.parametrize(

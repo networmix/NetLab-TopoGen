@@ -423,7 +423,7 @@ def test_written_model_scale_at_the_whole_demand_boundary(scale, budget):
         ({"keep_base": 1}, "keep_base must be a boolean", ValueError),
         (
             {"split_over_pops": "equal"},
-            "split_over_pops must be 'by_metric' or 'even', got 'equal'",
+            "split_over_pops must be 'ecmp' or 'even', got 'equal'",
             ValueError,
         ),
         (
@@ -671,9 +671,9 @@ def test_even_split_gives_the_capacities_of_the_interconnect_study():
         "intra_metro_factor": 0.8,
     }
     assert _capacities(_size(start, split_over_pops="even", **study)[0]) == expected
-    by_metric = _capacities(_size(start, **study)[0])
-    assert by_metric["atlanta-dc:atlanta-pop1"] == 60800
-    assert by_metric["atlanta-dc:atlanta-pop2"] == 25600
+    ecmp = _capacities(_size(start, **study)[0])
+    assert ecmp["atlanta-dc:atlanta-pop1"] == 60800
+    assert ecmp["atlanta-dc:atlanta-pop2"] == 25600
 
 
 CONTROLLER = {"routing": "centralized_te"}
@@ -708,7 +708,7 @@ def test_other_routing_needs_a_stated_split(domain, message, later):
     assert message in str(error.value)
     assert "split_over_pops: even" in str(error.value)
     assert error.value.__notes__ == [f"recipe[{0 if later else 1}]['sizing']"]
-    for split in ("even", "by_metric"):
+    for split in ("even", "ecmp"):
         _, record = size(split_over_pops=split)
         entry = record[0 if later else 1]
         assert entry["assumptions"] == {"split_over_pops": split}
@@ -716,7 +716,7 @@ def test_other_routing_needs_a_stated_split(domain, message, later):
 
 def test_a_later_controller_is_found_in_a_continued_run():
     model, record = _size(_asymmetric())
-    assert record[0]["assumptions"] == {"split_over_pops": "by_metric"}
+    assert record[0]["assumptions"] == {"split_over_pops": "ecmp"}
 
     def go_on(nodes):
         domains = {"wan": {"nodes": nodes, "forwarding": CONTROLLER}}
@@ -763,7 +763,7 @@ def test_a_later_controller_in_a_transit_city_needs_a_stated_split():
     domains["B"] = {**middle, "forwarding": CONTROLLER}
     with pytest.raises(ValueError, match="domain 'B' has routing 'centralized_te'"):
         _then(start, domains)
-    _then(start, domains, split_over_pops="by_metric")
+    _then(start, domains, split_over_pops="ecmp")
 
 
 def test_a_later_controller_where_no_traffic_starts_or_passes_is_accepted():

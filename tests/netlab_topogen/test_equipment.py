@@ -373,14 +373,14 @@ _ONE_TABLE = {
 )
 def test_one_table_equips_every_site_design(design, devices, fabric):
     document = _wire(3200, pop=design)
-    model = _equip(document, **_ONE_TABLE, unused="allow")
+    model = _equip(document, **_ONE_TABLE, unused_names="allow")
     platforms = [use for use in installed_equipment(model) if use.link is None]
     assert len(platforms) == devices
     assert _fabric(model) == fabric
     with pytest.raises(ValueError, match="for roles|for role pairs"):
         _equip(document, **_ONE_TABLE)
     with pytest.raises(ValueError, match="for roles|for role pairs"):
-        _equip(document, **_ONE_TABLE, unused="refuse")
+        _equip(document, **_ONE_TABLE, unused_names="refuse")
 
 
 def test_unused_entries_leave_the_model_as_without_them():
@@ -390,12 +390,12 @@ def test_unused_entries_leave_the_model_as_without_them():
         "optics": {**_OPTICS, "leaf->core": "Wide"},
         "fabric_optics": {"leaf->spine": "Wide"},
     }
-    allowed = _equip(document, **extra, unused="allow")
+    allowed = _equip(document, **extra, unused_names="allow")
     exact = _equip(document, platforms=_PLATFORMS, optics=_OPTICS)
     assert model_document(allowed) == model_document(exact)
     extra["platforms"]["leaf"] = "Nothing"
     with pytest.raises(ValueError, match=r"unknown components: \['Nothing'\]"):
-        _equip(document, **extra, unused="allow")
+        _equip(document, **extra, unused_names="allow")
 
 
 def test_the_record_names_the_entries_that_match_nothing():
@@ -411,28 +411,28 @@ def test_the_record_names_the_entries_that_match_nothing():
         "optics": {**_OPTICS, "leaf->core": "Wide"},
         "fabric_optics": {"spine->leaf": "Wide", "leaf->spine": "Wide"},
     }
-    assert record(**table, unused="allow") == {
+    assert record(**table, unused_names="allow") == {
         "platforms": ["cor", "spine"],
         "optics": ["leaf->core"],
         "fabric_optics": ["leaf->spine", "spine->leaf"],
     }
-    assert record(platforms={**_PLATFORMS, "cor": "Chassis"}, unused="allow") == {
+    assert record(platforms={**_PLATFORMS, "cor": "Chassis"}, unused_names="allow") == {
         "platforms": ["cor"]
     }
     exact = {"platforms": _PLATFORMS, "optics": _OPTICS}
-    assert record(**exact, unused="allow") is None
+    assert record(**exact, unused_names="allow") is None
     assert record(**exact) is None
 
 
-@pytest.mark.parametrize("unused", ["ignore", True, None])
-def test_unused_has_two_values(unused):
-    with pytest.raises(ValueError, match="unused must be 'refuse' or 'allow'"):
-        _equip(_wire(1600), platforms=_PLATFORMS, unused=unused)
+@pytest.mark.parametrize("unused_names", ["ignore", True, None])
+def test_unused_names_has_two_values(unused_names):
+    with pytest.raises(ValueError, match="unused_names must be 'refuse' or 'allow'"):
+        _equip(_wire(1600), platforms=_PLATFORMS, unused_names=unused_names)
 
 
 def test_a_wire_without_a_named_optic_is_refused_when_unused_is_allowed():
     with pytest.raises(ValueError, match="no optic mapping for 'leaf->leaf'"):
-        _equip(_wire(3200, pop=CLOS), optics=_OPTICS, unused="allow")
+        _equip(_wire(3200, pop=CLOS), optics=_OPTICS, unused_names="allow")
 
 
 def test_an_optic_of_another_capacity_changes_the_number_of_optics():

@@ -14,19 +14,19 @@ from ._site_routes import (
     written_demands,
 )
 
-BY_METRIC = "by_metric"
+ECMP = "ecmp"
 EVEN = "even"
 OPTION = "split_over_pops"
 _CHOICE = (
     "In the sizing step, "
     f"write {OPTION}: {EVEN} to size every PoP of a city for its share, or "
-    f"{OPTION}: {BY_METRIC} to size for ECMP all the same"
+    f"{OPTION}: {ECMP} to size for ECMP all the same"
 )
 
 
 def check_split(split: object) -> None:
-    if split not in (None, BY_METRIC, EVEN):
-        raise ValueError(f"{OPTION} must be {BY_METRIC!r} or {EVEN!r}, got {split!r}")
+    if split not in (None, ECMP, EVEN):
+        raise ValueError(f"{OPTION} must be {ECMP!r} or {EVEN!r}, got {split!r}")
 
 
 def _serving(model: Model, network: RequestNetwork, division: Division) -> list[int]:

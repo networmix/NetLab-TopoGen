@@ -16,8 +16,9 @@ data centres one uncertain growth factor. Misspelt names in equipment maps, whic
 - **Sizing for a controller**: **BREAKING** `sizing` without `split_over_pops`
   assumes ECMP by metric, and a recipe is refused if the routing of the finished
   model divides the traffic in another way. Before, the capacities silently
-  fitted ECMP, which can leave a PoP with little capacity. State `split_over_pops: even` for a
-  controller that uses every PoP of a city, or `by_metric` to keep the capacities.
+  fitted ECMP, which can leave a PoP with little capacity. State
+  `split_over_pops: even` for a controller that uses every PoP of a city, or
+  `ecmp` to keep the capacities.
   See [Traffic of a city with several PoPs](docs/recipes.md#traffic-of-a-city-with-several-pops).
 - **Traffic recipes**. **BREAKING** In the `traffic` step, change `model: hose`
   to `model: random_hose` and rename the optional `hose` settings block to
@@ -30,7 +31,7 @@ data centres one uncertain growth factor. Misspelt names in equipment maps, whic
 - **Names in equipment maps**: **BREAKING** `equipment` and `ports` refuse a name in
   `platforms`, `optics` or `ports_per_card` that matches nothing in the model. The
   error gives the name, which you then correct or remove. If you use one map for
-  models with different roles or platforms, write `unused: allow`. See
+  models with different roles or platforms, write `unused_names: allow`. See
   [one table for several designs](docs/recipes.md#one-table-for-several-designs).
 - **Library optics**: **BREAKING** `800G-DR4` and `1600G-2xDR4` state their
   `attrs.capacity`, 800 and 1600. A component of the model with one of these names
@@ -79,7 +80,7 @@ data centres one uncertain growth factor. Misspelt names in equipment maps, whic
   of demands for each pair, so a rule on `<matrix>/*` gives one uncertain `scale` to
   all traffic of the pair. See
   [generate or replay traffic](docs/recipes.md#generate-or-replay-traffic).
-- **One equipment table for several designs**: with `unused: allow`, `equipment`
+- **One equipment table for several designs**: with `unused_names: allow`, `equipment`
   and `ports` ignore roles, pairs and platforms that a variant of a study does not
   have. The record of the step lists them in `unused_names`. See
   [one table for several designs](docs/recipes.md#one-table-for-several-designs).

@@ -283,9 +283,9 @@ def _place_ports(
     *,
     port_size: int | float = 800,
     ports_per_card: dict[str, int] | None = None,
-    unused: str = "refuse",
+    unused_names: str = "refuse",
 ) -> Model:
-    allow_unused = _allows_unused(unused)
+    allow_unused = _allows_unused(unused_names)
     if (
         type(port_size) not in (int, float)
         or (isinstance(port_size, float) and not isfinite(port_size))
@@ -465,7 +465,7 @@ class _PortsStep(Step):
         parameters: Mapping[str, object],
     ) -> _StepAnswer:
         layouts = cast(dict[str, int], parameters.get("ports_per_card") or {})
-        if not layouts or parameters.get("unused") != "allow":
+        if not layouts or parameters.get("unused_names") != "allow":
             return {}
         idle = sorted(layouts.keys() - set(_platforms(before).values()))
         return {"unused_names": {"ports_per_card": idle}} if idle else {}

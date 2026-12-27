@@ -115,7 +115,7 @@ SHA-256 with the prefix `sha256:`:
 
 The entry of an `augment` step also has
 [`augmented_links`](#raise-the-capacity-of-chosen-links). An entry of
-`equipment` or `ports` with `unused: allow` has
+`equipment` or `ports` with `unused_names: allow` has
 [`unused_names`](#one-table-for-several-designs) if names were left out. An
 entry of `sizing` has [`assumptions`](#traffic-of-a-city-with-several-pops). The
 last entry of the record has `failure_pools`. These count the elements of the finished
@@ -492,12 +492,12 @@ including parallel links. `split_over_pops` can change this within a city.
 
 | Value | How the traffic divides | Use it for |
 |---|---|---|
-| `by_metric` | At each site equally over the links on shortest paths. The metrics of all links count, also within a city | Routers that send over shortest paths, with ECMP or Open/R |
+| `ecmp` | At each site equally over the links on shortest paths. The metrics of all links count, also within a city | Routers that send over shortest paths, with ECMP or Open/R |
 | `even` | First equally over the PoPs of the source city with a shortest route between cities, then equally over the links of each PoP. Only the metrics between cities count | A TE controller that uses every PoP |
 
 `site_links` gives a link within a city a metric that grows with its length.
 Suppose that a DC is 1 from `pop[1]` and 50 from `pop[2]`, and both PoPs have an
-equally long corridor to the destination. With `by_metric`, `pop[1]` carries
+equally long corridor to the destination. With `ecmp`, `pop[1]` carries
 all the traffic and `pop[2]` keeps the capacity it had. With `even`, each PoP
 carries half. A second link from the DC to `pop[1]` does not change this: the two
 links share the half of `pop[1]`. A PoP whose own routes between cities are longer
@@ -509,7 +509,7 @@ the cities on its way it divides at each site over the next sites or links on
 these routes. Traffic from a PoP leaves the city there if that PoP has a shortest
 route itself.
 
-Without the parameter, sizing assumes `by_metric`, and the recipe is refused if
+Without the parameter, sizing assumes `ecmp`, and the recipe is refused if
 the routing domains do something else with the traffic that was sized:
 
 - A domain in which some of this traffic starts or passes through has meshes, or a
@@ -536,7 +536,7 @@ kinds of routing on the same capacities, and check the result with a `placement`
 question. For example, ECMP can overload a network sized with `even`.
 
 The record of the step has the value used in `assumptions`, whether you wrote it
-or not, for example `{"split_over_pops": "by_metric"}`. Without the parameter it also
+or not, for example `{"split_over_pops": "ecmp"}`. Without the parameter it also
 has the routing `domains` of the sized model, with which the finished one is compared.
 
 ### Capacity of each link
@@ -577,7 +577,7 @@ The step has these requirements of its input:
 - The model has at least one link between cities. Every routing metric is a
   positive integer. A corridor has one metric for both directions. Within
   a city each direction can have its own metric.
-- With `by_metric`, a single domain covering every router can use `open_r`. In
+- With `ecmp`, a single domain covering every router can use `open_r`. In
   its settled state each link costs the larger of its two metrics and needs
   both directions. Declare this domain before sizing if the metrics of a link
   differ by direction. A drain policy alone leaves the healthy routes unchanged.
@@ -858,7 +858,7 @@ unchanged.
 
 The variants of a study can have different devices: a PoP of one router has no
 spines. By default the step refuses a role or pair in its maps that matches
-nothing in the model, which also catches a misspelt name. With `unused: allow`
+nothing in the model, which also catches a misspelt name. With `unused_names: allow`
 it ignores such entries, so that all variants can share one table:
 
 ```yaml
@@ -870,7 +870,7 @@ it ignores such entries, so that all variants can share one table:
       'leaf->leaf': 800G-ZR+
     fabric_optics:
       'leaf->spine': 1600G-2xDR4
-    unused: allow
+    unused_names: allow
 ```
 
 The names of components are still checked, and a wire between sites without an
@@ -878,7 +878,7 @@ optic in the map is still refused. A misspelt role in `platforms` is not
 refused: its devices get no platform and add no cost. The record of the step
 therefore lists the entries that matched nothing in `unused_names`, by option,
 such as `{platforms: [cor], fabric_optics: ['leaf->spine']}`. A name that
-appears there for every variant is probably a mistake. The value of `unused`
+appears there for every variant is probably a mistake. The value of `unused_names`
 can come from `vars`, like every other option.
 
 ### Optics inside a site
@@ -939,7 +939,7 @@ The step places these conditions on a wire that it rewrites:
 
 Without `ports_per_card` the ports belong to no card. The parameter maps names
 of platform components to the number of ports on one of their cards. Each must
-be installed on at least one device. With `unused: allow`, as in
+be installed on at least one device. With `unused_names: allow`, as in
 [`equipment`](#one-table-for-several-designs), it is enough that the model
 defines the component. Devices with other platforms get no cards. The ports of
 a device fill its cards in the order of the wire names, so the order in which
