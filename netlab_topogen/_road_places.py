@@ -58,6 +58,40 @@ def _stretches(
     return stretches
 
 
+def corners(
+    points: Sequence[Point],
+    passed: Sequence[float],
+    exact: Mapping[Point, Degrees],
+    written: Mapping[Point, Degrees],
+    tolerance_m: float,
+) -> set[int]:
+    """Choose the points between the ends of a road that hold it in place.
+
+    A reader puts each other point on the great circle between its neighbours in the
+    result, at its share of the road length. `passed` is the distance of each point.
+    """
+    distance = np.array(passed)
+    true = _vectors([exact[point] for point in points])
+    shown = _vectors([written[point] for point in points])
+    found = set()
+    spans = [(0, len(points) - 1)]
+    while spans:
+        i, j = spans.pop()
+        if j - i < 2:
+            continue
+        share = (distance[i + 1 : j] - distance[i]) / (distance[j] - distance[i])
+        place = _along(shown[i], shown[j], share)
+        chord = np.linalg.norm(place - true[i + 1 : j], axis=1)
+        error = 2 * EARTH_RADIUS_M * np.arcsin(np.minimum(chord / 2, 1))
+        worst = int(error.argmax())
+        # A loop from one point back to it has no direction without a second.
+        if error[worst] > tolerance_m or points[i] == points[j]:
+            middle = i + 1 + worst
+            found.add(middle)
+            spans += [(i, middle), (middle, j)]
+    return found
+
+
 def places_to_keep(
     lengths: Mapping[tuple[Point, Point], float],
     exact: Mapping[Point, Degrees],
@@ -80,24 +114,7 @@ def places_to_keep(
     kept = set(known) | {point for point, count in degree.items() if count != 2}
     # The stretches follow from the edges alone, so the order of routes has no effect.
     for points, passed in _stretches(lengths, frozenset(kept)):
-        if len(points) == 2:
-            continue
-        distance = np.array(passed)
-        true = _vectors([exact[point] for point in points])
-        shown = _vectors([written[point] for point in points])
-        spans = [(0, len(points) - 1)]
-        while spans:
-            i, j = spans.pop()
-            if j - i < 2:
-                continue
-            share = (distance[i + 1 : j] - distance[i]) / (distance[j] - distance[i])
-            place = _along(shown[i], shown[j], share)
-            chord = np.linalg.norm(place - true[i + 1 : j], axis=1)
-            error = 2 * EARTH_RADIUS_M * np.arcsin(np.minimum(chord / 2, 1))
-            worst = int(error.argmax())
-            # A loop from one point back to it has no direction without a second.
-            if error[worst] > tolerance_m or points[i] == points[j]:
-                middle = i + 1 + worst
-                kept.add(points[middle])
-                spans += [(i, middle), (middle, j)]
+        kept.update(
+            points[i] for i in corners(points, passed, exact, written, tolerance_m)
+        )
     return kept

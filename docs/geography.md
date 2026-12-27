@@ -225,9 +225,9 @@ corridors:
 
 Segments are then joined into segments of at most this length, where a map can do
 without the junction between them: at no fork, and at no bend that moves the road
-by more than 500 m. A segment that is already longer stays as it
-is. The junctions between joined segments disappear, and everything else keeps
-its name.
+by more than 500 m from the great circle between the ends of its segment. A
+segment that is already longer stays as it is. The junctions between joined
+segments disappear, and everything else keeps its name.
 
 Joining keeps the following:
 

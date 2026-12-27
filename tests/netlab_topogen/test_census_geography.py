@@ -1251,6 +1251,41 @@ def test_a_joined_segment_has_at_most_the_stated_length():
     assert lengths(max_joined_length=Fraction(1, 2)) == [1, 1, 1, 5, 1, 1, 1]
 
 
+@pytest.mark.parametrize("limit", [9, 13, 17, 100])
+def test_a_joined_segment_is_within_the_stated_distance_of_its_road(limit):
+    from pyproj import Geod, Transformer
+
+    # Each corner is 450 m from the middle line and about 900 m from its neighbours.
+    # A segment that ends at the length limit begins its great circle at a corner.
+    offsets = (0, 450, -450, 450, -450, 0)
+    road = [(4000.0 * i, float(y)) for i, y in enumerate(offsets)]
+    metros = [_metro("a", road[0]), _metro("b", road[-1])]
+    joined = _road_map(
+        [road], metros, {(1, 2): road}, max_joined_length=Fraction(limit)
+    )
+    degrees_of = Transformer.from_crs("EPSG:5070", "EPSG:4326", always_xy=True)
+    true = [degrees_of.transform(*point) for point in road]
+    passed = [0.0]
+    for u, v in pairwise(road):
+        passed.append(passed[-1] + dist(u, v) / 1000)
+    sphere = Geod(ellps="sphere")
+    start, place = 0.0, "metro-a-1"
+    for part in joined["corridor-1-2-0"]["segments"]:
+        row = joined[part]
+        assert row["length"] <= limit
+        (end,) = set(row["ends"]) - {place}
+        ends = [joined[one]["attrs"] for one in (place, end)]
+        (lon, lat), (to_lon, to_lat) = ((one["lon"], one["lat"]) for one in ends)
+        azimuth, _, arc = sphere.inv(lon, lat, to_lon, to_lat)
+        for point, distance in zip(true, passed, strict=True):
+            share = (distance - start) / row["length"]
+            if 0 < share < 1:
+                shown = sphere.fwd(lon, lat, azimuth, arc * share)[:2]
+                assert sphere.inv(*shown, *point)[2] <= 501
+        start, place = start + row["length"], end
+    assert place == "metro-b-2"
+
+
 def test_segments_do_not_join_across_the_edge_of_a_city():
     # The circle around M passes exactly through the junctions at 1 and 3 km.
     road = _line(0, 0.5, 1, 1.5, 2.5, 3, 3.5, 4)

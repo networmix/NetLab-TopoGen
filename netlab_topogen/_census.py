@@ -3,12 +3,12 @@
 from __future__ import annotations
 
 import json
-from collections.abc import Collection, Iterable, Mapping
+from collections.abc import Callable, Collection, Iterable, Mapping
 from fractions import Fraction
 from functools import lru_cache
 from hashlib import blake2b
 from importlib.resources import files
-from itertools import pairwise
+from itertools import accumulate, pairwise
 from math import sqrt
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -118,13 +118,15 @@ def _joined(
     roads: Mapping[_Edge, tuple[Fraction, list[str]]],
     located: Collection[_Point],
     limit: Fraction,
+    corners: Callable[[list[_Point], list[float]], set[int]],
 ) -> list[list[_Edge]]:
     """Find the runs of two or more road edges that become one segment.
 
     `roads` gives the length and the metros of each edge that may be joined.
     Edges join at a point that is not in `located`. Such a point is no fork and no
     centre, so every corridor that takes one of its two edges takes the other.
-    A run is as long as `limit` allows and lists its edges in travel order.
+    A run is as long as `limit` allows and lists its edges in travel order. It ends
+    also at its `corners`, because its own ends decide where a map draws it.
     """
     neighbours: dict[_Point, list[_Edge]] = {}
     for edge in used:
@@ -158,7 +160,13 @@ def _joined(
                     break
                 first, second = neighbours[end]
                 step, point = (second if first == step else first), end
-    return [run for run in runs if len(run) > 1]
+    parts = []
+    for run in runs:
+        points = [run[0][0], *(end for _, end in run)]
+        lengths = (float(roads[min(edge), max(edge)][0]) for edge in run)
+        cuts = sorted(corners(points, [0.0, *accumulate(lengths)]))
+        parts += [run[i:j] for i, j in pairwise([0, *cuts, len(run)])]
+    return [part for part in parts if len(part) > 1]
 
 
 def _physical(
@@ -172,7 +180,7 @@ def _physical(
 ) -> dict[str, object]:
     from pyproj import Transformer
 
-    from ._road_places import places_to_keep
+    from ._road_places import corners, places_to_keep
 
     used_edges = {(min(u, v), max(u, v)) for path in paths.values() for u, v in path}
     ends = {point for edge in used_edges for point in edge}
@@ -244,7 +252,11 @@ def _physical(
             for edge, pieces in divided.items()
             if len(pieces) == 1 and "segment_id" in graph.edges[edge]
         }
-        for run in _joined(used_edges, roads, located, max_joined_length):
+
+        def bends(points: list[_Point], passed: list[float]) -> set[int]:
+            return corners(points, passed, coordinates, written, _PLACE_TOLERANCE_M)
+
+        for run in _joined(used_edges, roads, located, max_joined_length, bends):
             joints.update(end for _, end in run[:-1])
             run_of.update(((min(u, v), max(u, v)), run) for u, v in run)
     # Joining removes junctions and renames none.
