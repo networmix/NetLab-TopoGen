@@ -49,7 +49,18 @@ def _center(vectors: list[_Vector]) -> tuple[float, float] | None:
     return _position(degrees(atan2(z, horizontal)), degrees(atan2(y, x)))
 
 
-def _components(vectors: list[_Vector], chord: float) -> Iterator[list[int]]:
+def _components(vectors: list[_Vector], angle: float) -> Iterator[list[int]]:
+    chord = 2 * sin(angle / 2)
+
+    def within(a: _Vector, b: _Vector) -> bool:
+        if angle <= pi / 2:
+            return dist(a, b) <= chord
+        # Near antipodes a rounded chord can be 2 even before the angle is pi.
+        x, y, z = a
+        u, v, w = b
+        cross = hypot(y * w - z * v, z * u - x * w, x * v - y * u)
+        return atan2(cross, x * u + y * v + z * w) <= angle
+
     # A grid cell is wider than one chord threshold. Its 26 neighbors
     # contain all remaining candidates, including across longitude ±180°.
     width = max(chord * (1 + 1e-12), 2**-48)
@@ -71,7 +82,7 @@ def _components(vectors: list[_Vector], chord: float) -> Iterator[list[int]]:
             for dx, dy, dz in _NEIGHBORS:
                 nearby = remaining.get((x + dx, y + dy, z + dz))
                 if nearby:
-                    hits = [k for k in nearby if dist(vectors[j], vectors[k]) <= chord]
+                    hits = [k for k in nearby if within(vectors[j], vectors[k])]
                     nearby.difference_update(hits)
                     reached.extend(hits)
         yield sorted(reached)
@@ -104,8 +115,7 @@ def group_places(
     if near_km >= pi * earth_km:
         components: Iterable[list[int]] = (list(range(len(positions))),)
     else:
-        angle = near_km / earth_km
-        components = _components(vectors, 2 * sin(angle / 2))
+        components = _components(vectors, near_km / earth_km)
     groups = []
     for members in components:
         nodes = tuple(sorted(name for i in members for name in names[i]))

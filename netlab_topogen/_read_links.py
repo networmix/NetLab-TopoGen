@@ -21,8 +21,7 @@ _NUMBER = re.compile(r"[+-]?(?:[0-9]+(?:\.[0-9]*)?|\.[0-9]+)(?:[eE][+-]?[0-9]+)?
 _GML = re.compile(
     r'\s+|#[^\n]*|"[^"]*"|[\[\]]|[A-Za-z][A-Za-z0-9_]*|' + _NUMBER.pattern
 )
-_FIRST_RECORD = re.compile(r"(?m)^[ \t]*[^ \t\r\n#]")
-_LIST_DELIMITER = re.compile(r""""(?:[^"\\]|\\.|"")*"|'[^']*'|\\.|[,#\r\n]""")
+_LIST_DELIMITER = re.compile(r""""(?:[^"\\]|\\.|"")*"|'[^']*'|\\.|[,#]""")
 
 
 class LinkImportError(ValueError):
@@ -179,6 +178,23 @@ def _gml_tokens(text: str) -> Iterator[tuple[int, str]]:
         position = match.end()
 
 
+def _has_csv_separator(line: str) -> bool:
+    if "," not in line or line.lstrip().startswith("#"):
+        return False
+    for match in _LIST_DELIMITER.finditer(line):
+        if match[0] == ",":
+            return True
+        if match[0] == "#":
+            break
+    # A bare CSV field may contain a hash or a quote. A text row with an
+    # inline comment has several whitespace-separated fields before its comma.
+    try:
+        row = next(csv.reader([line], strict=True))
+    except csv.Error:
+        return False
+    return len(row) > 1 and valid_name(row[0].strip())
+
+
 def _detect_format(text: str) -> str:
     tokens = _gml_tokens(text)
     depth = 0
@@ -198,15 +214,9 @@ def _detect_format(text: str) -> str:
                 break
     except LinkImportError:
         pass
-    first = _FIRST_RECORD.search(text)
-    if first is not None:
-        for match in _LIST_DELIMITER.finditer(text, first.start()):
-            token = match[0]
-            if token in {"\n", "\r", "#"}:
-                break
-            if token == ",":
-                return "csv"
-    return "text"
+    return (
+        "csv" if any(_has_csv_separator(line) for line in text.splitlines()) else "text"
+    )
 
 
 def _gml_graph(text: str) -> list[tuple[int, str, Any]]:

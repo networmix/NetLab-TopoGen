@@ -96,6 +96,21 @@ def test_format_detection(source, expected):
     assert imported.format == expected
 
 
+def test_format_detection_is_independent_of_row_order():
+    rng = random.Random(705)
+    for rows, expected in (
+        (["X#1,B,7", "node,X#1,0,179.99", "node,B,0,-179.99"], "csv"),
+        (["X#1,B,7", "Y#2,C,8", "Z#3,B"], "csv"),
+        (["A B 1 # csv,gml graph [", "B C 2# comment,also ignored"], "text"),
+    ):
+        for _ in range(24):
+            rng.shuffle(rows)
+            source = "\n".join(rows)
+            detected = tg.read_links(source)
+            assert detected.format == expected
+            assert detected == tg.read_links(source, format=expected)
+
+
 @pytest.mark.parametrize(
     ("coords", "center"),
     [
@@ -164,6 +179,17 @@ def test_zero_distance_and_supplied_coordinates():
     source = "node A 90 18\nnode D 17 -180\nnode E 17 180\nA B 1\nD E 1"
     groups = tg.read_links(source, near_km=0, places={"B": (90, -140)}).places
     assert [group.nodes for group in groups] == [("A", "B"), ("D", "E")]
+
+
+@pytest.mark.parametrize("longitude", [180, 179.9999998])
+def test_threshold_distinguishes_arcs_close_to_antipodal(longitude):
+    source = f"node A 0 0\nnode B 0 {longitude}\nA B 8"
+    # On the equator the arc angle is simply the longitude difference.
+    arc = math.radians(longitude) * 6371.0088
+    separate = tg.read_links(source, near_km=arc - 0.00004).places
+    joined = tg.read_links(source, near_km=arc + 0.000001).places
+    assert [group.nodes for group in separate] == [("A",), ("B",)]
+    assert [group.nodes for group in joined] == [("A", "B")]
 
 
 @pytest.mark.parametrize(
