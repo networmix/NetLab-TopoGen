@@ -457,8 +457,9 @@ def test_census_writes_each_centre_only_in_geographic_degrees(fork_archives):
     }
     for name, (x, y) in centres.items():
         attrs = physical[name]["attrs"]
-        assert attrs.keys() == {"kind", "name", "lat", "lon", "radius"}
+        assert attrs.keys() == {"kind", "name", "lat", "lon", "radius", "data_source"}
         assert attrs["kind"] == "metro"
+        assert attrs["data_source"] == "U.S. Census Bureau, TIGER/Line"
         # Inverse Web Mercator on the sphere with its defined radius in metres.
         assert attrs["lon"] == pytest.approx(degrees(x / 6378137))
         assert attrs["lat"] == pytest.approx(degrees(atan(sinh(y / 6378137))))
@@ -518,6 +519,34 @@ def test_census_output_can_be_frozen_and_read_without_the_archives(
     )
     assert model_document(restored) == model_document(model)
     assert record["input_digests"] == {"file": entry["output_digest"]}
+
+
+def test_the_source_of_a_map_stays_through_a_file_and_the_steps_after_it(
+    fork_archives, tmp_path
+):
+    filename = tmp_path / "saved.geo.yaml"
+    filename.write_text(write_model(generate(fork_archives[0])[0]), encoding="utf-8")
+    model, _ = run(
+        [
+            {"geography": {"file": filename}},
+            {"sites": {"pops": 2, "dc_at": []}},
+            {
+                "site_links": {
+                    "intra_metro": 100,
+                    "dc_to_pop": 100,
+                    "inter_metro_corridor": 100,
+                }
+            },
+        ],
+        steps={"geography": geography, "sites": sites, "site_links": site_links},
+    )
+    assert {
+        name: record["attrs"]["data_source"]
+        for name, record in model_document(model)["physical"].items()
+        if "data_source" in record.get("attrs", {})
+    } == dict.fromkeys(
+        ("metro-a-010", "metro-b-005", "metro-c-030"), "U.S. Census Bureau, TIGER/Line"
+    )
 
 
 def test_census_document_bytes_ignore_discovery_order(fork_archives, monkeypatch):

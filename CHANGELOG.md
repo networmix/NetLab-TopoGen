@@ -25,6 +25,9 @@ data centres one uncertain growth factor. Misspelt names in equipment maps, whic
   lengths was written as `{}`. The generated file and its digest change.
   A joined segment stays within 500 m of its road also where it ends because of
   `corridors.max_joined_length`. Before, a bend next to such an end could be lost.
+  Each city names the source of the map in `attrs.data_source`. In a map saved by an
+  earlier version, generate it again or add the attribute yourself. See
+  [Read a geography file](docs/geography.md#read-a-geography-file).
 - **Traffic recipes**. **BREAKING** In the `traffic` step, change `model: hose`
   to `model: random_hose` and rename the optional `hose` settings block to
   `random_hose`. Each sample draws one symmetric matrix. The same seed and

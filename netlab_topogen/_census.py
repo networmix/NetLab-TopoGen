@@ -30,6 +30,8 @@ if TYPE_CHECKING:
 # A map of a country shows 500 m as less than a pixel. Segments join only where a map
 # can do without the junction between them.
 _PLACE_TOLERANCE_M = 500
+# The credit that the Census Bureau asks for. A map states it once for each city.
+_DATA_SOURCE = "U.S. Census Bureau, TIGER/Line"
 _ARCHIVE_NAMES = ("uac_polygons", "tiger_roads", "conus_boundary")
 
 
@@ -228,6 +230,7 @@ def _physical(
                 "lat": lat,
                 "lon": lon,
                 "radius": float(radius * units_per_kilometre),
+                "data_source": _DATA_SOURCE,
             }
         }
     run_of: dict[_Edge, list[_Edge]] = {}

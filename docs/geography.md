@@ -49,6 +49,18 @@ seconds (`s`). The error for a mismatch names both units and the file. If the
 model refers to a physical element that the new map does not have, the refusal
 names the reference and the file.
 
+If the map comes from data of somebody else, state the credit in
+`attrs.data_source` of any physical object, with the holder and the name of the
+data:
+
+```yaml
+physical:
+  A: {attrs: {kind: metro, data_source: "Example Survey, Road Atlas"}}
+```
+
+The steps after it keep the attribute, and a program that draws the network can
+show the credit. A [generated map](#what-the-map-contains) has it at every city.
+
 ## Download the geographic data
 
 Generating a map needs the geography extra, installed with
@@ -195,7 +207,8 @@ increase `validation.max_metro_highway_distance`.
 
 A city is named after its Census area and the code of that area, for example
 `metro-nashville-davidson-` and the code. `attrs.name` has the full Census
-name for labels, such as `Dallas--Fort Worth--Arlington, TX`. An area with a
+name for labels, such as `Dallas--Fort Worth--Arlington, TX`, and
+`attrs.data_source` the credit `U.S. Census Bureau, TIGER/Line`. An area with a
 dollar sign in its name is refused, because a model would read a variable
 there. `attrs.lat` and `attrs.lon` give the centre in WGS 84 degrees at full
 precision. `attrs.radius` is the radius of a circle with the land area of the
