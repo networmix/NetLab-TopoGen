@@ -402,6 +402,19 @@ def test_resolved_rule_values_and_zero_wire():
     assert "via" not in model_document(model)["network"]["links"]["zero"]
 
 
+def test_circuits_are_written_on_their_wire_and_not_in_a_rule():
+    start = _pair()
+    document = model_document(_step(start))
+    assert "rules" not in document
+    wire = document["network"]["links"]["dp"]
+    assert wire["via"] == {f"/M/dp/port:dp:D:P:{i}": 1 for i in (1, 2)}
+    assert {k: v for k, v in wire.items() if k != "via"} == {
+        k: v
+        for k, v in model_document(build_model(start))["network"]["links"]["dp"].items()
+        if k != "via"
+    }
+
+
 @pytest.mark.parametrize(
     ("settings", "message"),
     [

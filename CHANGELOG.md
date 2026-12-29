@@ -52,6 +52,12 @@ data centres one uncertain growth factor. Misspelt names in equipment maps, whic
   option and lists the options the step accepts.
 - **`ports`**: the error for a link without `via` names the link and says what to
   write.
+- **Faster models from `equipment` and `ports`**. The steps write platforms into the
+  sites, and optics and circuits into the wires. Before, a wire got a rule from each step.
+  Models build faster and their files are smaller. Devices, optics, circuits and capacities stay,
+  but the generated file and its digest change. If a step of your own looks for these
+  values in `rules`, read them from the records or from the tables of the model. See
+  [equip a wired network](docs/recipes.md#equip-a-wired-network).
 
 ### Fixed
 

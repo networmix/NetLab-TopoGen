@@ -6,13 +6,14 @@ from pathlib import Path
 
 import pytest
 from netlab_model import (
+    Refused,
     build_model,
     installed_equipment,
     model_cost,
     model_document,
 )
 
-from netlab_topogen import equipment, run, wiring
+from netlab_topogen import Step, equipment, run, wiring
 from tests.netlab_topogen.five_metros import BUILT_METROS, five_metro_sites
 from tests.netlab_topogen.test_site_blueprints import CLOS, CUSTOM, DRAGONFLY, SINGLE
 
@@ -116,7 +117,8 @@ def test_zero_wire_has_no_optics_and_its_positive_peer_has_one_at_each_end():
     }
     cost = model_cost(actual)
     assert (cost.capex, cost.power, cost.power_max) == (410, 44, 54)
-    assert model_document(actual)["network"] == document["network"]
+    wires = model_document(actual)["network"]["links"]["ab"]["links"]
+    assert "hardware" not in wires["w02"]
 
 
 @pytest.mark.parametrize("source", ["platform_default", "explicit_end"])
@@ -251,10 +253,112 @@ def test_full_duplex_uses_the_larger_direction_and_the_local_roles_optic(ends):
         (wire_id, "B/core"): ("Wide", 2),
     }
     equipped = model_document(actual)
-    assert equipped["rules"][:4] == document["rules"]
-    assert {k: v for k, v in equipped.items() if k != "rules"} == {
-        k: v for k, v in document.items() if k != "rules"
+    assert equipped["rules"] == document["rules"]
+    assert equipped["network"]["links"]["ab"]["links"]["w01"].pop("hardware")
+    assert equipped["network"]["nodes"]["B"].pop("nodes") == {
+        "core": {"hardware": {"component": "Chassis", "count": 1}}
     }
+    assert equipped == document
+
+
+def test_equipment_writes_into_sites_and_wires_and_not_into_rules():
+    document = _wire(3200, pop=CLOS)
+    model = _equip(
+        document,
+        platforms={"leaf": "Chassis", "spine": "Chassis"},
+        optics={"leaf->leaf": "Short"},
+    )
+    equipped = model_document(model)
+    assert "rules" not in equipped
+    chassis = {"hardware": {"component": "Chassis", "count": 1}}
+    assert equipped["network"]["nodes"]["A"]["nodes"] == {
+        "leaf": chassis,
+        "spine": chassis,
+    }
+    wires = equipped["network"]["links"]["ab"]["links"]
+    assert wires["w01"]["hardware"] == {
+        f"/{site}/leaf[1]": {"component": "Short", "count": 1} for site in "AB"
+    }
+    # The same step again finds everything in place.
+    again = _equip(
+        equipped,
+        platforms={"leaf": "Chassis", "spine": "Chassis"},
+        optics={"leaf->leaf": "Short"},
+    )
+    assert model_document(again) == equipped
+
+
+def test_one_device_and_one_wire_can_be_changed_after_the_step():
+    document = _wire(1600, pop=CLOS)
+    document["components"]["Large"] = {"capex": 1000, "power": 0, "power_max": 0}
+
+    def edit(model):
+        changed = model_document(model)
+        network = changed["network"]
+        network["nodes"]["A"]["nodes"]["leaf[3]"] = {"hardware": {"component": "Large"}}
+        wire = network["links"]["ab"]["links"]["w02"]
+        wire["hardware"] = {"component": "Wide", "count": 1}
+        return build_model(changed)
+
+    maps = {"platforms": {"leaf": "Chassis"}, "optics": {"leaf->leaf": "Short"}}
+    model, _ = run(
+        [{"equipment": maps}, {"edit": {}}],
+        steps={**_STEPS, "edit": Step(edit, writes=("network",))},
+        start=build_model(document),
+    )
+    inventory = _inventory(model)
+    assert inventory[None, "A/leaf[3]"] == ("Large", 1)
+    assert inventory[None, "A/leaf[4]"] == inventory[None, "B/leaf[3]"]
+    assert inventory[None, "A/leaf[4]"] == ("Chassis", 1)
+    second = "ab/w02 (A/leaf[2], B/leaf[2])"
+    assert inventory[second, "A/leaf[2]"] == inventory[second, "B/leaf[2]"]
+    assert inventory[second, "A/leaf[2]"] == ("Wide", 1)
+    assert inventory["ab/w01 (A/leaf[1], B/leaf[1])", "A/leaf[1]"] == ("Short", 1)
+
+
+def test_devices_of_one_family_with_different_roles_get_their_own_platforms():
+    document = _wire(1600, pop="pair")
+    document["components"]["Edge"] = {"capex": 1, "power": 1, "power_max": 1}
+    del document["blueprints"]["pair"]["nodes"]["r"]["attrs"]["role"]
+    document["rules"] = [
+        {"nodes": ["/A/r[1]", "/B/r"], "set": {"attrs.role": "core"}},
+        {"nodes": "/A/r[2]", "set": {"attrs.role": "edge"}},
+    ]
+    both = _equip(document, platforms={"core": "Chassis", "edge": "Edge"})
+    assert _inventory(both) == {
+        (None, "A/r[1]"): ("Chassis", 1),
+        (None, "A/r[2]"): ("Edge", 1),
+        (None, "B/r[1]"): ("Chassis", 1),
+        (None, "B/r[2]"): ("Chassis", 1),
+    }
+    one = _equip(document, platforms={"core": "Chassis"})
+    assert set(_inventory(one)) == {(None, n) for n in ("A/r[1]", "B/r[1]", "B/r[2]")}
+
+
+def test_a_different_value_of_a_wire_or_device_is_refused_with_both_places():
+    document = _wire(800)
+    wire = document["network"]["links"]["ab"]["links"]["w01"]
+    wire["hardware"] = {"component": "Wide", "count": 1}
+    with pytest.raises(Refused, match="conflicting.*hardware") as refused:
+        _equip(document, optics=_OPTICS)
+    paths = [place.key_path for place in refused.value.refusals[0].places]
+    assert ("network", "links", "ab", "links", "w01", "hardware") in paths
+    assert len(paths) == 2
+    document = _wire(800)
+    document["network"]["nodes"]["A"]["nodes"] = {
+        "core": {"hardware": {"component": "Wide"}}
+    }
+    with pytest.raises(Refused, match="conflicting.*hardware"):
+        _equip(document, platforms=_PLATFORMS)
+
+
+def test_a_component_read_from_vars_still_varies_in_the_equipped_model():
+    document = _wire(1600)
+    document["vars"] = {"price": 5}
+    document["components"]["Short"]["capex"] = "$price"
+    model = _equip(document, platforms=_PLATFORMS, optics=_OPTICS)
+    assert model_cost(model).capex == 200 + 4 * 5
+    assert model_cost(model.with_vars({"price": 50})).capex == 200 + 4 * 50
 
 
 def test_count_is_not_rounded_through_a_float():
@@ -545,6 +649,72 @@ def test_a_fabric_link_without_optics_gets_those_of_the_table():
     assert _fabric(_equip(document, fabric_optics={"leaf->spine": "Short"})) == {
         ("leaf", "Short", 2): 1
     }
+
+
+def _site_design(**fabric):
+    document = _fabric_link({}, ends=["/A/leaf[1]", "/B/leaf[1]"])
+    document["blueprints"] = {
+        "pod": {
+            "nodes": {
+                "leaf": {"count": 2, "attrs": {"role": "leaf"}},
+                "spine": {"attrs": {"role": "spine"}},
+            },
+            "links": {
+                "up": {
+                    "ends": ["leaf", "spine"],
+                    "capacity": 1600,
+                    "attrs": {"kind": "fabric"},
+                    **fabric,
+                }
+            },
+        }
+    }
+    document["network"] = {"nodes": {name: {"blueprint": "pod"} for name in "AB"}}
+    return document
+
+
+def test_a_design_without_optics_states_them_once_for_its_copies():
+    model = _equip(
+        _site_design(), fabric_optics={"leaf->spine": "Wide", "spine->leaf": "Short"}
+    )
+    assert _fabric(model) == {("leaf", "Wide", 1): 4, ("spine", "Short", 2): 4}
+    document = model_document(model)
+    assert "rules" not in document
+    assert document["blueprints"]["pod"]["links"]["up"]["hardware"] == {
+        "leaf": {"component": "Wide", "count": 1},
+        "spine": {"component": "Short", "count": 2},
+    }
+
+
+def test_copies_of_a_design_that_need_different_optics_keep_their_own():
+    document = _site_design()
+    del document["blueprints"]["pod"]["links"]["up"]["capacity"]
+    document["rules"] = [
+        {"links": f"{site}/up", "set": {"capacity": rate}}
+        for site, rate in (("A", 1600), ("B", 800))
+    ]
+    model = _equip(document, fabric_optics={"leaf->spine": "Short"})
+    assert _fabric(model) == {("leaf", "Short", 2): 2, ("leaf", "Short", 1): 2}
+    assert model_document(model)["blueprints"] == document["blueprints"]
+
+
+def test_ends_related_by_a_variable_get_optics_of_their_own():
+    document = _site_design()
+    document["network"]["links"] = {
+        "pair": {
+            "ends": ["A/leaf[$i]", "B/leaf[$i]"],
+            "capacity": 800,
+            "attrs": {"kind": "fabric"},
+        }
+    }
+    del document["blueprints"]["pod"]["links"]
+    document["blueprints"]["pod"]["nodes"]["leaf"] = {"count": 2}
+    document["rules"] = [
+        {"nodes": f"{site}/leaf", "set": {"attrs.role": role}}
+        for site, role in (("A", "leaf"), ("B", "spine"))
+    ]
+    model = _equip(document, fabric_optics={"leaf->spine": "Short"})
+    assert _fabric(model) == {("leaf", "Short", 1): 2}
 
 
 def test_zero_fabric_link_keeps_the_optics_of_the_design():

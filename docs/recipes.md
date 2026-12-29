@@ -855,6 +855,14 @@ the step refuses it and names the wire and the device. A fabric link with zero
 capacity keeps the optics of its design. The capacities of wires stay
 unchanged.
 
+The step writes a platform into the record of the site, once for all devices
+of a family such as `leaf`, and the optics of a wire into the record of that
+wire. A later step or an edit of the written model can change them there. To
+give one device another platform, add a record for it, such as `'leaf[3]'`,
+beside that of its family. Devices or links that share a record but need
+different hardware get a model rule each. If a device or a wire already states
+other hardware, the model is refused.
+
 ### One table for several designs
 
 The variants of a study can have different devices: a PoP of one router has no
@@ -892,9 +900,11 @@ A design states the optics of a link once for all of its copies, and the step
 changes that statement. It must be on the link itself, beside `ends`, as one
 optic for both ends or as one under the name of each end. Both fields can read
 their values from `vars`. The step then writes the new optics on the link and
-leaves the variable as it is. A link without optics
-gets those that the map names. The step refuses a map that would need different
+leaves the variable as it is. The step refuses a map that would need different
 optics where the design has a single statement.
+
+A link without optics gets those that the map names. The step states them once
+in the design if all copies need the same, and otherwise in a rule for each link.
 
 ## Place ports and line cards
 
@@ -912,7 +922,8 @@ and its capacity in each direction is divided equally among them. The step
 keeps the capacity and the metric of every wire in both directions and refuses
 the model if it cannot. Sizes and capacities are compared as written decimals.
 
-The circuits are placed on the carrier that the wire used before. A wire
+The circuits are placed on the carrier that the wire used before, and replace
+that carrier in the `via` of the wire. A wire
 within a city (`intra_metro` or `dc_to_pop`) needs a cable tagged
 `attrs.kind: metro_cable`, and its port circuits are tagged `port`. An
 `inter_metro_corridor` wire uses its corridor, and its port circuits are
