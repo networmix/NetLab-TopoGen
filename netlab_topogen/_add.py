@@ -83,6 +83,15 @@ def _changes(before: object, after: object, path: tuple = ()) -> Iterator[tuple]
         yield path
 
 
+def _maps(path: tuple) -> Iterator[tuple]:
+    """List the maps around a value, inside the innermost record that has a name."""
+    start = _record_size(path)
+    for at in range(start, len(path) - 1):
+        if path[at] in ("nodes", "links", "physical"):
+            start = at + 2
+    return (path[:size] for size in range(start + 1, len(path)))
+
+
 def _below(place: Place, path: tuple) -> Place:
     """The place of a value in a record. A line of a file stands for the whole record."""
     return place if place.line else replace(place, key_path=(*place.key_path, *path))
@@ -100,6 +109,8 @@ class Origins:
         self.start = start.sources[0]
         # By record, and by value for what a later step wrote in a record.
         self.places: dict[tuple, Place] = {}
+        # By map in a record: the step that last changed anything in it.
+        self.maps: dict[tuple, Place] = {}
         # In the order of the rules of the model.
         self.rules: list[Place] = []
 
@@ -107,6 +118,7 @@ class Origins:
         """Return a tracker with the same locations that records new ones separately."""
         other = copy(self)
         other.places = self.places.copy()
+        other.maps = self.maps.copy()
         other.rules = self.rules.copy()
         return other
 
@@ -131,11 +143,18 @@ class Origins:
                         written[value] = _below(step, value)
         if written:
             # What earlier steps wrote inside a replaced value is gone.
-            self.places = {
-                path: place
-                for path, place in self.places.items()
-                if not any(path[:size] in written for size in range(2, len(path)))
-            } | written
+            self.places, self.maps = (
+                {
+                    path: place
+                    for path, place in known.items()
+                    if not any(path[:size] in written for size in range(2, len(path)))
+                }
+                for known in (self.places, self.maps)
+            )
+            self.places |= written
+            for path in written:
+                self.maps.pop(path, None)
+                self.maps |= {outer: _below(step, outer) for outer in _maps(path)}
         self._remember_rules(before.get("rules", []), after.get("rules", []), here)
 
     def _remember_rules(
@@ -170,6 +189,9 @@ class Origins:
             for key in path
             for step in (key.split(".") if isinstance(key, str) else (key,))
         )
+        # An error on a whole map can lie in any of its values.
+        if place := self.maps.get(steps):
+            return place
         for size in range(len(steps), 1, -1):
             if place := self.places.get(steps[:size]):
                 return _below(place, steps[size:])

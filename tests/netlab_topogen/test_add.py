@@ -265,3 +265,47 @@ def test_a_refusal_leads_to_the_last_step_that_wrote_a_value_or_a_rule():
             assert before.key_path == ("rules", Index(1), "set", "delay")
         else:
             assert before.key_path[:3] == ("recipe", Index(index), "edit")
+
+
+def _optic(name):
+    return {"component": name, "count": 1}
+
+
+@pytest.mark.parametrize("steps", [1, 2])
+@pytest.mark.parametrize("late", [_optic("Optic"), {"A": _optic("Optic")}])
+def test_an_error_on_a_whole_field_leads_to_the_step_that_changed_it_last(steps, late):
+    start = {
+        "components": {
+            name: {"attrs.capacity": 800} for name in ("Optic", "Other", "Third")
+        },
+        "network": {
+            "nodes": {"A": {"attrs.role": "leaf"}, "B": {"attrs.role": "spine"}},
+            "links": {
+                "f": {
+                    "ends": ["A", "B"],
+                    "capacity": 800,
+                    "attrs.kind": "fabric",
+                    "hardware": _optic("Optic"),
+                    "metric": 5,
+                }
+            },
+        },
+    }
+    changes = [
+        {"equipment": {"fabric_optics": {"leaf->spine": name, "spine->leaf": name}}}
+        for name in ("Other", "Third")[:steps]
+    ]
+    for change, index in ((late, steps - 1), (None, None)):
+        fields = {"metric": 6} if change is None else {"hardware": change}
+        rule = {"links": "f", "set": fields}
+        with pytest.raises(Refused) as exc:
+            run(
+                [*changes, {"add": {"rules": [rule]}}],
+                steps=builtin_steps(),
+                start=build_model(read_document(dumps(start), name="start.yaml")),
+            )
+        before = exc.value.refusals[0].places[0]
+        if index is None:
+            assert (before.source, before.key_path[-1]) == ("start.yaml", "metric")
+        else:
+            assert before.key_path[:3] == ("recipe", Index(index), "equipment")
