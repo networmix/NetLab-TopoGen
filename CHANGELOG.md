@@ -7,27 +7,33 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [0.11.0] - YYYY-MM-DD
 
-A recipe can raise the capacity of chosen links and give all traffic between two
-data centres one uncertain growth factor. Misspelt names in equipment maps, which
-0.10.1 ignored, are now refused. NetLab-TopoGen 0.11.0 needs NetLab-Model 0.5.0.
+A recipe can raise the capacity of chosen links and give all traffic between two data
+centres one uncertain growth factor. `sizing` follows the shortest paths through each
+PoP, so the same recipe can give the links of a site other capacities. Misspelt names in
+equipment maps, which 0.10.1 ignored, are now refused. NetLab-TopoGen 0.11.0 needs
+NetLab-Model 0.5.0.
 
 ### Changed
 
-- **Sizing for a controller**: **BREAKING** `sizing` without `split_over_pops`
-  assumes ECMP by metric, and a recipe is refused if the routing of the finished
-  model divides the traffic in another way. Before, the capacities silently
-  fitted ECMP, which can leave a PoP with little capacity. State
-  `split_over_pops: even` for a controller that uses every PoP of a city, or
-  `ecmp` to keep the capacities.
-  See [Traffic of a city with several PoPs](docs/recipes.md#traffic-of-a-city-with-several-pops).
-- **Census geography**. Every road junction has its coordinates, so a map draws
-  the roads without gaps. Before, a junction whose place followed from the road
-  lengths was written as `{}`. The generated file and its digest change.
-  A joined segment stays within 500 m of its road also where it ends because of
-  `corridors.max_joined_length`. Before, a bend next to such an end could be lost.
-  Each city names the source of the map in `attrs.data_source`. In a map saved by an
-  earlier version, generate it again or add the attribute yourself. See
-  [Read a geography file](docs/geography.md#read-a-geography-file).
+- **Capacities from `sizing`**: **BREAKING** the step follows the shortest paths through
+  individual PoPs and data centres and respects the transit policy of each domain.
+  Before, a second PoP got half the load just because it served the same city. Local
+  links cover their own load even when the configured factors are small. If traffic
+  takes a link that the step cannot size, it names the link and stops. See [the ECMP
+  requirements](docs/recipes.md#size-site-links-from-traffic).
+- **`sizing` for other routing**: **BREAKING** without `split_over_pops` the step
+  assumes ECMP by metric, and a recipe is refused if the routing of the finished model
+  divides the traffic in another way. Before, the capacities silently fitted ECMP, which
+  can leave a PoP with little capacity. State `split_over_pops: even` for a controller
+  that uses every PoP of a city, or `ecmp` for capacities by the shortest paths. See
+  [Traffic of a city with several
+  PoPs](docs/recipes.md#traffic-of-a-city-with-several-pops).
+- **Census geography**. Every road junction has its coordinates, so a map draws the
+  roads without gaps. Before, a junction whose place followed from the road lengths was
+  written as `{}`. The generated file and its digest change. Each city names the source
+  of the map in `attrs.data_source`. In a map saved by an earlier version, generate it
+  again or add the attribute yourself. See [Read a geography
+  file](docs/geography.md#read-a-geography-file).
 - **Traffic recipes**. **BREAKING** In the `traffic` step, change `model: hose`
   to `model: random_hose` and rename the optional `hose` settings block to
   `random_hose`. Each sample draws one symmetric matrix. The same seed and
@@ -81,12 +87,6 @@ data centres one uncertain growth factor. Misspelt names in equipment maps, whic
 - **The same `equipment` step twice**. The second one leaves the model as it is. Before, it
   added rules that repeat the first, or wrote one optic for both ends in place of one for
   each, so that other rules could select the link.
-- **Site capacity**. `sizing` follows shortest paths through individual PoPs
-  and data centres, respecting each domain’s transit policy. A second PoP
-  no longer gets half the load just because it serves the same city. Local
-  links cover their own load even when the configured factors are small.
-  If traffic takes a link that the step cannot size, it names the link and
-  stops. See [the ECMP requirements](docs/recipes.md#size-site-links-from-traffic).
 - **Platform size**. `equipment` refuses a device whose installed optics
   exceed its declared port count, even in a recipe that ends before `ports`.
 - **City roads**. Census generation divides shared roads and access fibres at
@@ -97,12 +97,14 @@ data centres one uncertain growth factor. Misspelt names in equipment maps, whic
 
 - **Fewer road segments**: the setting `corridors.max_joined_length` of
   `geography_from_census` joins neighbouring road segments up to a length. Lengths,
-  cities and all places with coordinates stay. Failure laws that depend on the number
-  of segments change, and so do rules that select segments by their length. See [join road segments](docs/geography.md#join-road-segments).
-- Detect and read CSV, text and undirected GML link lists with line-numbered
-  errors and missing measurements. The reader groups positioned nodes by
-  great-circle distance and gives each group's spherical center.
-- `Step.option_names()` lists the top-level names checked by a recipe step.
+  cities and all places with coordinates stay, and a joined segment keeps within 500 m
+  of its road. Failure laws that depend on the number of segments change, and so do
+  rules that select segments by their length. See [join road
+  segments](docs/geography.md#join-road-segments).
+- **Lists of links**: `read_links` reads a network from CSV, text or undirected GML and
+  detects which of them it is. It names the line of an error and says which measurements
+  are missing. It also groups nodes by the distance between their positions, so that
+  each group can become one place.
 
 - **Even division over PoPs**: `split_over_pops: even` in `sizing` divides the
   traffic of a city equally over its PoPs with equally long routes between cities,
@@ -126,10 +128,10 @@ data centres one uncertain growth factor. Misspelt names in equipment maps, whic
   the ports. See [optics inside a site](docs/recipes.md#optics-inside-a-site).
 - **Health and campaigns**: `add` accepts the sections `health` and `campaigns`.
 - **Recipes in Python**: `builtin_steps()` returns the built-in steps. `run` can
-  continue a recipe from its earlier records with `prefix` and hand each
-  intermediate state to a `checkpoint` function. `check_recipe` and `check_records`
-  check a recipe or its records without running it. See
-  [model recipes](docs/recipes.md#model-recipes).
+  continue a recipe from its earlier records with `prefix` and hand each intermediate
+  state to a `checkpoint` function. `check_recipe` and `check_records` check a recipe or
+  its records without running it, and `Step.option_names()` lists the options of a step.
+  See [model recipes](docs/recipes.md#model-recipes).
 
 ## [0.10.1] - 2026-12-23
 
