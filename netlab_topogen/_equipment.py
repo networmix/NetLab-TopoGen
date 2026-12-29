@@ -420,7 +420,11 @@ def _new_optics(
         optics = {end: use for end, use in optics.items() if record["hardware"] != use}
         written = {}
     for key in written:
-        named = model.links.end_rows(row, _bound_steps(key, variables))
+        address = _bound_steps(key, variables)
+        named = model.links.end_rows(row, address)
+        if not len(named) and "ends" not in record and not address.startswith("/"):
+            # A rule can write an address from the root without the slash.
+            named = model.links.end_rows(row, f"/{address}")
         for node in model.nodes.address(named):
             keys[node].append(key)
     if not all(keys[end] for end in optics):

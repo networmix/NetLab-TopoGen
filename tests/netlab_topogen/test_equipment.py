@@ -941,6 +941,17 @@ def test_a_key_with_the_number_of_a_copy_keeps_its_name():
     assert list(hardware) == ["$site/S[$k]", "L"]
 
 
+@pytest.mark.parametrize("name", ["{}", "X/{}", "/X/{}"])
+def test_a_rule_can_state_the_optics_of_the_map_under_any_name(name):
+    short = {"component": "Short", "count": 2}
+    document = _in_site(_fabric_link({"L": "leaf", "S": "spine"}, ends=["L", "S"]))
+    hardware = {name.format(end): short for end in ("L", "S")}
+    document["rules"] = [{"links": "/X/f", "set": {"hardware": hardware}}]
+    both = {"leaf->spine": "Short", "spine->leaf": "Short"}
+    before = model_document(build_model(document))
+    assert model_document(_equip(document, fabric_optics=both)) == before
+
+
 @pytest.mark.parametrize(
     ("optics", "message"),
     [
