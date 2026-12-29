@@ -309,3 +309,26 @@ def test_an_error_on_a_whole_field_leads_to_the_step_that_changed_it_last(steps,
             assert (before.source, before.key_path[-1]) == ("start.yaml", "metric")
         else:
             assert before.key_path[:3] == ("recipe", Index(index), "equipment")
+
+
+@pytest.mark.parametrize("table", ["nodes", "links"])
+def test_a_table_read_from_a_variable_keeps_the_place_of_its_reference(table):
+    records = {
+        "nodes": {"A": {}, "B": {}},
+        "links": {"f": {"ends": ["A", "B"], "capacity": 1}},
+    }
+    start = {"vars": {"v": records[table]}, "network": {**records, table: "$v"}}
+    late = {"links": "f", "set": {"capacity": 2}}
+    add_first = {"add": {"components": {"P": {}}}}
+    for recipe, first in (([add_first], "start.yaml"), ([{"add": start}], "<recipe>")):
+        document = start if first == "start.yaml" else {}
+        with pytest.raises(Refused, match="conflicting") as exc:
+            run(
+                [*recipe, {"add": {"rules": [late]}}],
+                steps=builtin_steps(),
+                start=build_model(read_document(dumps(document), name="start.yaml")),
+            )
+        places = exc.value.refusals[0].places
+        assert {place.source for place in places} == {first, "<recipe>"}
+        if first == "<recipe>":
+            assert {place.key_path[1] for place in places} == {Index(0), Index(1)}

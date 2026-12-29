@@ -134,6 +134,13 @@ class Origins:
         written: dict[tuple, Place] = {}
         for path, records in _tables(after):
             earlier = previous.get(path, {})
+            if not isinstance(records, dict):
+                # The whole table is read from a variable.
+                if records != earlier:
+                    written[path] = here(*path)
+                continue
+            if not isinstance(earlier, dict):
+                earlier = {}
             for key, record in records.items():
                 if key not in earlier:
                     written[*path, key] = here(*path, key)

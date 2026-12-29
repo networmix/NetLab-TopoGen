@@ -69,6 +69,9 @@ data centres one uncertain growth factor. Misspelt names in equipment maps, whic
 - **Places in refusals of `add`**. A refusal leads to the recipe step that wrote the
   conflicting value or rule. Before, it could name a rule of the `add` step that does not
   exist, or a record that another step had written.
+- **Tables from variables**. A recipe with an `add` step accepts a start model whose whole
+  `network.nodes` or `network.links` is read from a variable. Before, it stopped with an
+  `AttributeError`.
 - **Site capacity**. `sizing` follows shortest paths through individual PoPs
   and data centres, respecting each domain’s transit policy. A second PoP
   no longer gets half the load just because it serves the same city. Local
