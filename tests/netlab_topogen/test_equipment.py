@@ -11,6 +11,7 @@ from netlab_model import (
     installed_equipment,
     model_cost,
     model_document,
+    view_digest,
 )
 
 from netlab_topogen import Step, builtin_steps, equipment, run, wiring
@@ -279,7 +280,6 @@ def test_equipment_writes_into_sites_and_wires_and_not_into_rules():
     assert wires["w01"]["hardware"] == {
         f"/{site}/leaf[1]": {"component": "Short", "count": 1} for site in "AB"
     }
-    # The same step again states everything a second time, for the model to compare.
     again = model_document(
         _equip(
             equipped,
@@ -287,7 +287,6 @@ def test_equipment_writes_into_sites_and_wires_and_not_into_rules():
             optics={"leaf->leaf": "Short"},
         )
     )
-    assert again.pop("rules")
     assert again == equipped
 
 
@@ -672,9 +671,10 @@ def test_a_wire_without_optics_gets_them_at_its_two_ends():
     ]
     both = {"leaf->spine": "Short", "spine->leaf": "Short"}
     model = _equip(document, fabric_optics=both)
-    links = model.links
-    metrics = links.effective("metric").value.decode(range(len(links)))
-    assert dict(zip(links.addresses, metrics, strict=True)) == {"f": 1, "g": 42}
+    for equipped in (model, _equip(model_document(model), fabric_optics=both)):
+        links = equipped.links
+        metrics = links.effective("metric").value.decode(range(len(links)))
+        assert dict(zip(links.addresses, metrics, strict=True)) == {"f": 1, "g": 42}
     late = {
         "links": "f",
         "set": {"hardware": {"A": {"component": "Short", "count": 2}}},
@@ -788,6 +788,157 @@ def test_optics_from_a_rule_are_not_replaced():
     document["rules"] = [{"links": "/f", "set": {"hardware": {"component": "Short"}}}]
     with pytest.raises(ValueError, match="only optics that the link itself states"):
         _equip(document, fabric_optics={"leaf->spine": "Wide"})
+
+
+def _in_site(document):
+    """The same network inside a site `X`."""
+    return {**document, "network": {"nodes": {"X": document["network"]}}}
+
+
+_SPELLINGS = [
+    ends[::step]
+    for ends in (["L", "S"], ["/L", "/S"], ["L", "/S"], ["/L", "S"])
+    for step in (1, -1)
+]
+
+
+@pytest.mark.parametrize("ends", _SPELLINGS, ids="-".join)
+@pytest.mark.parametrize("stated", [None, "ends", "both"])
+@pytest.mark.parametrize("site", ["", "/X"])
+@pytest.mark.parametrize(
+    ("kind", "option"), [("fabric", "fabric_optics"), ("intra_metro", "optics")]
+)
+@pytest.mark.parametrize("other", ["Short", "Wide"])
+def test_a_second_equal_step_changes_nothing(ends, stated, site, kind, option, other):
+    short = {"component": "Short", "count": 2}
+    document = _fabric_link(
+        {"L": "leaf", "S": "spine"},
+        ends=[site + end if end.startswith("/") else end for end in ends],
+        attrs={"kind": kind},
+    )
+    if stated:
+        apart = {f"{site}/L": short, f"{site}/S": short}
+        document["network"]["links"]["f"]["hardware"] = (
+            short if stated == "both" else apart
+        )
+    if site:
+        document = _in_site(document)
+    params = {
+        "platforms": {"leaf": "Chassis"},
+        option: {"leaf->spine": "Short", "spine->leaf": other},
+    }
+    # `optics` adds to what a wire states, and does not replace it.
+    if option == "optics" and (stated == "both" or (stated and other == "Wide")):
+        with pytest.raises(Refused, match="conflicting"):
+            _equip(document, **params)
+        return
+    once = _equip(document, **params)
+    again = _equip(model_document(once), **params)
+    assert model_document(again) == model_document(once)
+    assert view_digest(again) == view_digest(once)
+    count = {"Short": 2, "Wide": 1}[other]
+    inventory = _inventory(once)
+    assert {end: use for (link, end), use in inventory.items() if link} == {
+        f"{site}/L"[1:] if site else "L": ("Short", 2),
+        f"{site}/S"[1:] if site else "S": (other, count),
+    }
+
+
+@pytest.mark.parametrize("ends", _SPELLINGS, ids="-".join)
+@pytest.mark.parametrize("site", ["", "/X"])
+def test_fabric_optics_replace_those_of_an_earlier_step(ends, site):
+    document = _fabric_link(
+        {"L": "leaf", "S": "spine"},
+        ends=[site + end if end.startswith("/") else end for end in ends],
+        hardware={
+            f"{site}/{end}": {"component": "Short", "count": 2} for end in ("L", "S")
+        },
+    )
+    if site:
+        document = _in_site(document)
+    model = _equip(document, fabric_optics={"leaf->spine": "Wide"})
+    assert _fabric(model) == {("leaf", "Wide", 1): 1, ("spine", "Short", 2): 1}
+
+
+_SPARE = {"component": "Manual", "count": "$spare"}
+
+
+@pytest.mark.parametrize(
+    "hardware",
+    [
+        {"/L": {"component": "Short", "count": 2}, "/S": _SPARE},
+        {"$leaf": {"component": "Short", "count": 2}, "S": "$optic"},
+        _SPARE,
+        "$optic",
+    ],
+    ids=["by-end", "names", "both", "variable"],
+)
+def test_the_end_that_the_step_does_not_name_stays_as_it_is_written(hardware):
+    document = _fabric_link(
+        {"L": "leaf", "S": "spine"}, ends=["L", "S"], hardware=hardware
+    )
+    document["components"]["Manual"] = document["components"]["Short"]
+    optic = {"component": "Manual", "count": 3}
+    document["vars"] = {"leaf": "L", "spare": 3, "optic": optic}
+    model = _equip(document, fabric_optics={"leaf->spine": "Wide"})
+    more = {"spare": 5, "optic": {**optic, "count": 5}}
+    for count, equipped in ((3, model), (5, model.with_vars(more))):
+        assert _fabric(equipped) == {
+            ("leaf", "Wide", 1): 1,
+            ("spine", "Manual", count): 1,
+        }
+
+
+def test_an_end_is_the_one_that_the_model_reads_under_its_name():
+    """`X/L` in the site `X` is the device `X/X/L`, although the root has an `X/L`."""
+    short, manual = ({"component": "Short", "count": count} for count in (2, 3))
+    document = _fabric_link(
+        {"L": "leaf"}, ends=["L", "X/L"], hardware={"/X/L": short, "/X/X/L": manual}
+    )
+    inner = {"nodes": {"L": {"attrs": {"role": "spine"}}}}
+    document["network"]["nodes"]["X"] = inner
+    model = _equip(_in_site(document), fabric_optics={"leaf->spine": "Wide"})
+    assert _fabric(model) == {("leaf", "Wide", 1): 1, ("spine", "Short", 3): 1}
+
+
+def test_fabric_optics_find_the_ends_of_a_link_inside_a_link():
+    short, manual = ({"component": "Short", "count": count} for count in (2, 3))
+    document = _fabric_link(
+        {"L": "leaf", "S": "spine"},
+        ends=["L", "S"],
+        hardware={"/X/L": short, "/X/S": manual},
+    )
+    links = document["network"]["links"]
+    document["network"]["links"] = {"bundle": {"ends": ["L", "S"], "links": links}}
+    model = _equip(_in_site(document), fabric_optics={"leaf->spine": "Wide"})
+    assert _fabric(model) == {("leaf", "Wide", 1): 1, ("spine", "Short", 3): 1}
+
+
+def test_one_name_for_both_ends_takes_one_optic():
+    short, wide = ({"component": name, "count": 2} for name in ("Short", "Wide"))
+    document = _fabric_link({}, ends=["r", "r"], capacity=3200, hardware=short)
+    document["network"]["nodes"] = {"r": {"count": 3, "attrs.role": "leaf"}}
+    model = _equip(document, fabric_optics={"leaf->leaf": "Wide"})
+    assert model_document(model)["network"]["links"]["f"]["hardware"] == wide
+
+
+def test_a_key_with_the_number_of_a_copy_keeps_its_name():
+    short = {"component": "Short", "count": 2}
+    document = _fabric_link(
+        {"L": "leaf"},
+        expand={"vars": [{"k": [1, 2]}]},
+        ends=["$site/S[$k]", "L"],
+        hardware={"$site/S[$k]": short, "L": short},
+    )
+    document["vars"] = {"site": "X"}
+    spines = {"nodes": {"S": {"count": 2, "attrs.role": "spine"}}}
+    document["network"]["nodes"]["X"] = spines
+    model = _equip(document, fabric_optics={"spine->leaf": "Wide"})
+    assert _fabric(model) == {("spine", "Wide", 1): 2, ("leaf", "Short", 2): 2}
+    (hardware,) = (
+        link["hardware"] for link in model_document(model)["network"]["links"].values()
+    )
+    assert list(hardware) == ["$site/S[$k]", "L"]
 
 
 @pytest.mark.parametrize(

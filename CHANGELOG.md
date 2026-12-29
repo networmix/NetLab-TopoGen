@@ -72,6 +72,14 @@ data centres one uncertain growth factor. Misspelt names in equipment maps, whic
 - **Tables from variables**. A recipe with an `add` step accepts a start model whose whole
   `network.nodes` or `network.links` is read from a variable. Before, it stopped with an
   `AttributeError`.
+- **Fabric optics by end**. `fabric_optics` finds the optics of an end under every name that
+  the model reads as this end, such as `/A` beside `A`, also for a link inside a link.
+  Before, the step refused such links, and with them many that an earlier `equipment` step
+  had equipped. An end that the map does not name keeps its optics as they are written, so
+  a count from a variable still follows the variable.
+- **The same `equipment` step twice**. The second one leaves the model as it is. Before, it
+  added rules that repeat the first, or wrote one optic for both ends in place of one for
+  each, so that other rules could select the link.
 - **Site capacity**. `sizing` follows shortest paths through individual PoPs
   and data centres, respecting each domain’s transit policy. A second PoP
   no longer gets half the load just because it serves the same city. Local
