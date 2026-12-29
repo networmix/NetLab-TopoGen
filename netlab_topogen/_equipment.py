@@ -27,8 +27,8 @@ from ._wiring import _literal_address
 _Document = dict[str, object]
 _KeyPath = tuple[str | int | float | Index, ...]
 _Ends = tuple[str, str]
-# The optics at the ends of a link by the address of their device.
-_EndOptics = Mapping[str, _Document]
+# Where a record states an optic: under a key of `hardware`, or for a position of `ends`.
+_Slot = str | int
 # The address of a wire, its two devices and the value of one field of it.
 _WireFact = tuple[str, str, str, _Document]
 # The number of a copy or its variable, as in `leaf[3]` and `leaf[$i]`.
@@ -169,9 +169,10 @@ def _state_platforms(
     present: dict[str, set[object]] = {name: set() for name in platforms.values()}
     for rule in cast(list[object], document.get("rules", [])):
         if isinstance(rule, dict) and isinstance(rule.get("nodes"), list):
+            names = [name for name in rule["nodes"] if isinstance(name, str)]
             for component, named in present.items():
                 if rule == _platform_rule(rule["nodes"], component):
-                    named.update(rule["nodes"])
+                    named.update(names)
     for node, leaf, hardware in zip(
         nodes.addresses,
         nodes.effective("is_leaf").value.decode(rows),
@@ -375,61 +376,66 @@ def _read(value: object, variables: Mapping[str, object]) -> object:
     return value
 
 
-def _written_ends(
-    model: Model, row: int, record: _Document, variables: Mapping[str, object]
-) -> _Ends | None:
-    """What the record of a link calls its `end_a` and `end_b`, if both can be keys."""
-    ends = _read(record.get("ends"), variables)
-    names = []
-    for side in ("end_a", "end_b"):
-        fact = model.links.effective_at(side, row)
-        if not isinstance(ends, list) or fact is None or not fact[1]:
-            return None
-        # Without a position, as in `[r, r]`, each of the two names stands for both ends.
-        position = model.place(fact[1][0]).key_path[-1]
-        written = ends[position.position if isinstance(position, Index) else 0]
-        value = _read(written, variables)
-        name = written if isinstance(value, str) else _literal_address(value)
-        if name is None:
-            return None
-        names.append(name)
-    return names[0], names[1]
+def _end_positions(model: Model, row: int, side: str) -> tuple[int, ...]:
+    """Where `ends` of a link has this end.
+
+    In `[r, r]` both names stand for both ends, and the model gives no position.
+    """
+    fact = model.links.effective_at(side, row)
+    last = model.place(fact[1][0]).key_path[-1] if fact and fact[1] else None
+    return (last.position,) if isinstance(last, Index) else (0, 1)
+
+
+def _end_name(
+    record: _Document, position: int, variables: Mapping[str, object]
+) -> str | None:
+    """What the record of a link calls one of its ends, if that can be a key."""
+    ends = _read(record["ends"], variables)
+    if not isinstance(ends, list) or position >= len(ends):
+        return None
+    value = _read(ends[position], variables)
+    return ends[position] if isinstance(value, str) else _literal_address(value)
 
 
 def _shares_optics(written: object) -> bool:
     return not isinstance(written, dict) or "component" in written
 
 
-def _end_keys(
+def _optic_slots(
     model: Model,
     row: int,
     ends: _Ends,
     record: _Document,
     variables: Mapping[str, object],
-) -> dict[str, list[str]] | None:
-    """The keys that `hardware` in the record of a link has or can have for each end.
+) -> dict[str, list[_Slot]]:
+    """Where the record of a link states or can state the optics of each end.
 
-    The model says which end a key means. None if the record has no name for an end.
+    An optic for both ends has the positions of `ends`. Optics by end have keys, and
+    the model says which end a key means. An end without a place has no optics yet,
+    and the record has no name for it.
     """
     written = _read(record["hardware"], variables)
-    keys: dict[str, list[str]] = {end: [] for end in ends}
+    slots: dict[str, list[_Slot]] = {end: [] for end in ends}
     if not _shares_optics(written):
         for key in cast(_Document, written):
             named = model.links.end_rows(row, _bound_steps(key, variables))
             for node in model.nodes.address(named):
-                keys[node].append(key)
-    if all(keys.values()):
-        return keys
-    names = _written_ends(model, row, record, variables)
-    if names is None:
-        return None
-    return {end: keys[end] or [name] for end, name in zip(ends, names, strict=True)}
+                slots[node].append(key)
+    for end, side in zip(ends, ("end_a", "end_b"), strict=True):
+        if slots[end]:
+            continue
+        positions = _end_positions(model, row, side)
+        if _shares_optics(written):
+            slots[end] = [*positions]
+        elif (name := _end_name(record, positions[0], variables)) is not None:
+            slots[end] = [name]
+    return slots
 
 
 def _replace_optics(
+    wire: str,
     record: _Document,
-    ends: _Ends | None,
-    new: Mapping[str, _Document],
+    new: Mapping[_Slot, _Document],
     variables: Mapping[str, object],
 ) -> None:
     """Write new optics by end. The other end keeps what its record says, word for word."""
@@ -438,11 +444,14 @@ def _replace_optics(
     if not _shares_optics(written):
         record["hardware"] = {**cast(_Document, written), **new}
         return
-    ends = cast(_Ends, ends)
-    optics = [new.get(end, whole) for end in ends]
-    record["hardware"] = (
-        optics[0] if optics[0] == optics[1] else dict(zip(ends, optics, strict=True))
-    )
+    first, second = (new.get(position, whole) for position in (0, 1))
+    if first == second:
+        record["hardware"] = first
+        return
+    names = [_end_name(record, position, variables) for position in (0, 1)]
+    if None in names:
+        raise _unplaced_optics(wire)
+    record["hardware"] = dict(zip(names, (first, second), strict=True))
 
 
 def _unplaced_optics(wire: str) -> ValueError:
@@ -484,7 +493,7 @@ def _refit_fabric(
     document = cast(_Document, model_document(model))
     variables = cast(Mapping[str, object], document.get("vars", {}))
     # Every copy of a site design shares the declarations of its links.
-    stated: dict[_KeyPath, tuple[_Document, _Ends | None, dict[str, _Document]]] = {}
+    stated: dict[_KeyPath, tuple[str, _Document, dict[_Slot, _Document]]] = {}
     for row, name, a, b, rate in _site_wires(model, ("fabric",)):
         if not rate:
             continue
@@ -505,26 +514,23 @@ def _refit_fabric(
         expected.update({(row, node_rows[end]): use for end, use in new.items()})
         fact = table.effective_at("hardware", row)
         if fact is None:
-            bare.append((name, a, b, {f"/{end}": use for end, use in by_end.items()}))
+            bare.append((name, a, b, {f"/{end}": use for end, use in new.items()}))
             continue
         path = model.place(fact[1][0]).key_path
         record = _literal_record(document, path[:-1]) or {}
-        keys = None
-        if len(fact[1]) == 1 and path[-1] == "hardware" and "ends" in record:
-            keys = _end_keys(model, row, (a, b), record, variables)
-        if keys is None:
+        if len(fact[1]) != 1 or path[-1] != "hardware" or "ends" not in record:
             raise _unplaced_optics(name)
-        if path not in stated:
-            ends = _written_ends(model, row, record, variables)
-            stated[path] = record, ends, {}
-        noted = stated[path][2]
+        slots = _optic_slots(model, row, (a, b), record, variables)
+        noted = stated.setdefault(path, (name, record, {}))[2]
         for end, use in new.items():
-            if any(noted.setdefault(key, use) != use for key in keys[end]):
+            if not slots[end]:
+                raise _unplaced_optics(name)
+            if any(noted.setdefault(slot, use) != use for slot in slots[end]):
                 raise _shared_optics(name)
     if expected == installed:
         return model
-    for record, ends, new in stated.values():
-        _replace_optics(record, ends, new, variables)
+    for name, record, noted in stated.values():
+        _replace_optics(name, record, noted, variables)
     _state_facts(document, "hardware", bare)
     refitted = build_model(document)
     # A declaration can reach links that the map does not name.

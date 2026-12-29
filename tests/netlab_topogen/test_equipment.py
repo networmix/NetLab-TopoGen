@@ -997,6 +997,60 @@ def test_a_second_equal_step_keeps_the_rules_of_platforms(table):
     assert model_document(_equip(once, **params)) == model_document(build_model(once))
 
 
+def test_platforms_accept_a_rule_that_selects_devices_by_a_condition():
+    document = _fabric_link({"L": "leaf", "S": "spine"}, ends=["L", "S"])
+    spine = {"nodes": "/S", "match": {"attrs.role": "spine"}}
+    chassis = {"component": "Chassis", "count": 1}
+    document["rules"] = [{"nodes": ["/L", spine], "set": {"hardware": chassis}}]
+    params = {"platforms": {"leaf": "Chassis", "spine": "Chassis"}}
+    once = _equip(document, **params)
+    assert _inventory(once) == {(None, end): ("Chassis", 1) for end in "LS"}
+    again = _equip(model_document(once), **params)
+    assert model_document(again) == model_document(once)
+
+
+_SPINE = {"nodes": "S", "match": {"attrs.role": "spine"}}
+
+
+@pytest.mark.parametrize("ends", [["L", _SPINE], [_SPINE, "L"], ["L", ["S"]]])
+def test_only_the_end_that_changes_needs_a_name(ends):
+    document = _fabric_link(
+        {"L": "leaf", "S": "spine"},
+        ends=ends,
+        hardware={"L": {"component": "Short", "count": 2}},
+    )
+    model = _equip(document, fabric_optics={"leaf->spine": "Wide"})
+    assert _fabric(model) == {("leaf", "Wide", 1): 1}
+
+
+def test_one_optic_for_both_ends_is_replaced_by_one_without_their_names():
+    short = {"component": "Short", "count": 2}
+    document = _fabric_link(
+        {"L": "leaf", "S": "spine"}, ends=["L", _SPINE], hardware=short
+    )
+    both = {"leaf->spine": "Wide", "spine->leaf": "Wide"}
+    model = _equip(document, fabric_optics=both)
+    wide = {"component": "Wide", "count": 1}
+    assert model_document(model)["network"]["links"]["f"]["hardware"] == wide
+    with pytest.raises(ValueError, match="only optics that the link itself states"):
+        _equip(document, fabric_optics={"leaf->spine": "Wide"})
+
+
+@pytest.mark.parametrize("site", [False, True])
+def test_a_default_optic_that_fits_stays_the_default(site):
+    document = _fabric_link({"L": "leaf", "S": "spine"}, ends=["L", "S"], capacity=800)
+    document["vars"] = {"part": "Short"}
+    platform = {"component": "Chassis", "default_optic": "$part"}
+    document["network"]["nodes"]["L"]["hardware"] = platform
+    if site:
+        document = _in_site(document)
+    both = {"leaf->spine": "Short", "spine->leaf": "Short"}
+    model = _equip(document, fabric_optics=both)
+    assert _fabric(model) == {("leaf", "Short", 1): 1, ("spine", "Short", 1): 1}
+    later = model.with_vars({"part": "Wide"})
+    assert _fabric(later) == {("leaf", "Wide", 1): 1, ("spine", "Short", 1): 1}
+
+
 @pytest.mark.parametrize(
     ("optics", "message"),
     [
