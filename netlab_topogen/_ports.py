@@ -25,7 +25,7 @@ from ._equipment import (
     _check_fit,
     _site_wires,
     _state_facts,
-    _WireFacts,
+    _WireFact,
 )
 from ._numeric import decimal
 from ._recipe import Step, StepRecord, _StepAnswer
@@ -427,7 +427,7 @@ def _place_ports(
             _insert(_children(physical, place), name, {"attrs.kind": "card"}, place)
         return f"{place}/{name}"
 
-    circuits_of: list[_WireFacts] = []
+    circuits_of: list[_WireFact] = []
     for name, a, b, count, carrier, kind, device_places, (end_a, end_b) in assignments:
         children = _children(physical, carrier)
         stem = ":".join(quote(part, safe="") for part in (name, *sorted((a, b))))
@@ -440,8 +440,8 @@ def _place_ports(
             ]
             _insert(children, port, {"ends": ends, "attrs.kind": kind}, carrier)
             circuits[f"/{carrier}/{port}"] = 1
-        circuits_of.append((name, a, b, {"via": circuits}))
-    _state_facts(proposed, circuits_of)
+        circuits_of.append((name, a, b, circuits))
+    _state_facts(proposed, "via", circuits_of)
     after = _build_proposal(proposed, rewritten, proposed_positions)
     if proposed_positions:
         after_rows = {

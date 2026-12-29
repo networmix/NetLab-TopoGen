@@ -54,10 +54,15 @@ data centres one uncertain growth factor. Misspelt names in equipment maps, whic
   write.
 - **Faster models from `equipment` and `ports`**. The steps write platforms into the
   sites, and optics and circuits into the wires. Before, a wire got a rule from each step.
-  Models build faster and their files are smaller. Devices, optics, circuits and capacities stay,
-  but the generated file and its digest change. If a step of your own looks for these
-  values in `rules`, read them from the records or from the tables of the model. See
-  [equip a wired network](docs/recipes.md#equip-a-wired-network).
+  Models build faster and their files are smaller, and the generated file and its digest
+  change. Three things differ for your own steps and later edits:
+  - Read these values from the records or from the tables of the model, not from `rules`.
+  - A device that joins a family after the step, for example when `with_vars` raises its
+    `count`, now gets the platform of the family.
+  - A rule that selects links by the hardware at a named end finds these optics under
+    `A/core`. Before, it needed the name with a slash, `/A/core`.
+
+  See [equip a wired network](docs/recipes.md#equip-a-wired-network).
 
 ### Fixed
 

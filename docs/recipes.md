@@ -859,9 +859,13 @@ The step writes a platform into the record of the site, once for all devices
 of a family such as `leaf`, and the optics of a wire into the record of that
 wire. A later step or an edit of the written model can change them there. To
 give one device another platform, add a record for it, such as `'leaf[3]'`,
-beside that of its family. Devices or links that share a record but need
-different hardware get a model rule each. If a device or a wire already states
-other hardware, the model is refused.
+beside that of its family. A device that you add to the family later, for example
+through a variable in its `count`, gets the platform too.
+
+The step writes a model rule instead where the record serves devices or links that
+need different hardware, where it is read from `vars`, and where the device or the
+wire has hardware already. The model then compares both statements and is refused
+if they differ, also after a later change of the variable.
 
 ### One table for several designs
 
@@ -903,8 +907,7 @@ their values from `vars`. The step then writes the new optics on the link and
 leaves the variable as it is. The step refuses a map that would need different
 optics where the design has a single statement.
 
-A link without optics gets those that the map names. The step states them once
-in the design if all copies need the same, and otherwise in a rule for each link.
+A link without optics gets those that the map names, at the ends that it names.
 
 ## Place ports and line cards
 

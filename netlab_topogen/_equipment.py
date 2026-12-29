@@ -19,7 +19,7 @@ from netlab_model import (
 )
 
 from ._numeric import decimal
-from ._recipe import Step, StepRecord, _same, _StepAnswer
+from ._recipe import Step, StepRecord, _StepAnswer
 from ._roles import role_optics
 from ._sizing import _KINDS
 from ._wiring import _literal_address
@@ -29,8 +29,8 @@ _KeyPath = tuple[str | int | float | Index, ...]
 _LINK_FIELDS = ("hardware", "ends")
 _Ends = tuple[str, str]
 _EndOptics = tuple[_Document | None, _Document | None]
-# The address of a wire, its two devices and the facts to state on it.
-_WireFacts = tuple[str, str, str, _Document]
+# The address of a wire, its two devices and the value of one field of it.
+_WireFact = tuple[str, str, str, _Document]
 # The number of a copy or its variable, as in `leaf[3]` and `leaf[$i]`.
 _COPY = re.compile(r"\[[^\]]*\]")
 _VARIABLE = re.compile(r"\$([^/\[\]]+)")
@@ -106,20 +106,35 @@ def _append_rules(document: _Document, rules: Iterable[_Document]) -> None:
         document["rules"] = [*cast(list[object], document.get("rules", [])), *added]
 
 
-def _node_path(document: _Document, address: str) -> tuple[str, ...]:
+def _literal_record(document: _Document, path: Iterable[object]) -> _Document | None:
+    """The record at these keys, or None if a variable stands on the way to it."""
+    record: object = document
+    for key in path:
+        position = key.position if isinstance(key, Index) else key
+        try:
+            record = cast(dict, record)[position]
+        except (KeyError, IndexError, TypeError):
+            return None
+    return cast(_Document, record) if isinstance(record, dict) else None
+
+
+def _node_path(document: _Document, address: str) -> tuple[str, ...] | None:
     """The keys under which a record can add to this node and to like ones beside it.
 
     A step of the address that has a record of its own, such as `pop[1]`, keeps its
-    index. The others take the name of their family, as `leaf` for `leaf[3]`.
+    index. The others take the name of their family, as `leaf` for `leaf[3]`. None if
+    a record or a table on the way is not written there but read from a variable.
     """
-    children: object = cast(_Document, document["network"]).get("nodes")
+    record: object = document["network"]
     path = []
     for part in address.split("/"):
-        records = children if isinstance(children, dict) else {}
-        key = part if part in records else _COPY.sub("", part)
-        children = cast(_Document, records.get(key, {})).get("nodes")
+        children = record.get("nodes", {}) if isinstance(record, dict) else None
+        if not isinstance(children, dict):
+            return None
+        key = part if part in children else _COPY.sub("", part)
+        record = children.get(key, {})
         path.append(key)
-    return tuple(path)
+    return tuple(path) if isinstance(record, dict) else None
 
 
 def _node_paths(address: str) -> Iterator[tuple[str, ...]]:
@@ -132,12 +147,11 @@ def _state_platforms(
     document: _Document,
     roles: Mapping[str, str],
     platforms: Mapping[str, str],
-) -> bool:
-    """Give each leaf device the platform of its role. Return whether any is new.
+) -> None:
+    """Give each leaf device the platform of its role.
 
-    The record of the site states it once for the like devices of the site. Devices
-    that no record selects alone, or that already have hardware, get a rule for each
-    platform: the model then compares both statements.
+    The record of the site states it once for the like devices of the site, if they
+    have no hardware from anywhere else. The others get a rule for each platform.
     """
     nodes = model.nodes
     rows = range(len(nodes))
@@ -152,12 +166,11 @@ def _state_platforms(
         component = platforms.get(roles.get(node, ""))
         if not leaf or component is None:
             continue
-        if not isinstance(hardware, Mapping):
-            groups[_node_path(document, node)].append((node, component))
-        elif (hardware.get("component"), hardware.get("count")) != (component, 1):
+        path = None if isinstance(hardware, Mapping) else _node_path(document, node)
+        if path is None:
             ruled[component].append(node)
-    if not groups and not ruled:
-        return False
+        else:
+            groups[path].append((node, component))
     reached = Counter(
         path for node in nodes.addresses for path in _node_paths(node) if path in groups
     )
@@ -182,7 +195,6 @@ def _state_platforms(
             for component, names in ruled.items()
         ),
     )
-    return True
 
 
 def _site_wires(
@@ -250,15 +262,9 @@ def _wire_rule(name: str, a: str, b: str, settings: _Document) -> _Document:
 
 def _own_record(document: _Document, name: str, ends: _Ends) -> _Document | None:
     """The record under `network.links` that makes this wire and no other."""
-    children = cast(_Document, document["network"]).get("links")
-    record: object = None
-    for part in name.split("/"):
-        record = children.get(part) if isinstance(children, dict) else None
-        if not isinstance(record, dict):
-            return None
-        children = record.get("links")
-    assert isinstance(record, dict)
-    if "[" in name or "blueprint" in record:
+    path = [key for part in name.split("/") for key in ("links", part)]
+    record = _literal_record(document, ("network", *path))
+    if record is None or "[" in name or "blueprint" in record:
         return None
     written = record.get("ends")
     names = map(_literal_address, written) if isinstance(written, list) else ()
@@ -267,36 +273,47 @@ def _own_record(document: _Document, name: str, ends: _Ends) -> _Document | None
     return record
 
 
-def _state_facts(document: _Document, wires: Iterable[_WireFacts]) -> None:
-    """Write facts of single wires, each in the record of its wire.
+def _state_facts(
+    document: _Document,
+    field: str,
+    wires: Iterable[_WireFact],
+    known: Collection[str] = (),
+) -> None:
+    """Write a field of single wires, each in the record of its wire.
 
-    A wire that shares its record with others gets a rule of its own. So does one
-    whose record already states the fact with another value: the model compares them.
+    A wire that shares its record with others gets a rule of its own. So does one in
+    `known`: it has the field already, and the model compares both statements.
     """
     rules = []
-    for name, a, b, facts in wires:
-        record = _own_record(document, name, (a, b))
-        if record is None:
-            rules.append(_wire_rule(name, a, b, facts))
-            continue
-        stated = {key.partition(".")[0] for key in record}
-        for field, value in facts.items():
-            if field not in stated:
-                record[field] = value
-            elif not _same(record.get(field), value, mapping_order=False):
-                rules.append(_wire_rule(name, a, b, {field: value}))
+    for name, a, b, value in wires:
+        record = None if name in known else _own_record(document, name, (a, b))
+        if record is None or field in record:
+            rules.append(_wire_rule(name, a, b, {field: value}))
+        else:
+            record[field] = value
     _append_rules(document, rules)
+
+
+def _equipped_links(model: Model) -> set[str]:
+    """The links that state any hardware, wherever it is written."""
+    links = model.links
+    values = links.column("hardware").decode(range(len(links)))
+    return {
+        name
+        for name, value in zip(links.addresses, values, strict=True)
+        if isinstance(value, Mapping)
+    }
 
 
 def _wire_optics(
     model: Model,
     roles: Mapping[str, str],
     optics: Mapping[tuple[str, str], str],
-) -> list[_WireFacts]:
+) -> list[_WireFact]:
     if not optics:
         return []
     sizes = _optic_sizes(model)
-    wires: list[_WireFacts] = []
+    wires: list[_WireFact] = []
     for _, name, a, b, rate in _site_wires(model):
         if not rate:
             continue
@@ -313,7 +330,7 @@ def _wire_optics(
                     f"at {local!r}"
                 )
             hardware[f"/{local}"] = _optic(name, local, component, rate, sizes)
-        wires.append((name, a, b, {"hardware": hardware}))
+        wires.append((name, a, b, hardware))
     return wires
 
 
@@ -325,17 +342,15 @@ def _bound_steps(address: str, variables: Mapping[str, object]) -> str:
 def _declaration(
     document: _Document, path: _KeyPath
 ) -> tuple[_Document, _Ends, _Document] | None:
-    """The record of a link, its two ends and its optics, if both ends have a name.
+    """The record of a link, its two ends and its optics, if it states the optics.
 
-    The ends and the optics have the values of the variables that they read. The
-    optics are empty if the record states none.
+    The ends and the optics have the values of the variables that they read.
     """
-    record = document
-    for key in path[:-1]:
-        record = cast(dict, record)[key.position if isinstance(key, Index) else key]
+    record = _literal_record(document, path[:-1])
+    if record is None:
+        return None
     variables = cast(Mapping[str, object], document.get("vars", {}))
     written, ends = (_bind_named(record.get(key), variables) for key in _LINK_FIELDS)
-    written = {} if written is None else written
     names = [_literal_address(end) for end in ends] if isinstance(ends, list) else []
     if path[-1] != "hardware" or len(names) != 2 or not isinstance(written, dict):
         return None
@@ -396,68 +411,6 @@ def _link_optics(model: Model) -> dict[tuple[int, int], _Document]:
     }
 
 
-def _orders(ends: _Ends, a: str, b: str) -> tuple[bool, bool]:
-    """Whether devices `a` and `b` can be the ends in this order and in the other."""
-    straight, crossed = (
-        _names_end(ends[0], first) and _names_end(ends[1], second)
-        for first, second in ((a, b), (b, a))
-    )
-    return straight, crossed
-
-
-def _can_name_ends(record: _Document, ends: _Ends) -> bool:
-    """Whether the ends can be keys of a map in this record.
-
-    A variable that only relates the two ends to each other has no value there.
-    """
-    expand = record.get("expand")
-    columns = expand.get("vars") if isinstance(expand, dict) else None
-    bound = {name for column in columns for name in column} if columns else set()
-    return bound.issuperset(name for end in ends for name in _VARIABLE.findall(end))
-
-
-def _add_optics(
-    model: Model,
-    document: _Document,
-    links: Iterable[tuple[int, str, str, str, _EndOptics]],
-) -> None:
-    """State the optics of links that have none.
-
-    A record takes them once for all of its links if they need the same optics. Each
-    link of another record gets a rule.
-    """
-    makers = model.links.effective("forwards").places
-    made = Counter(makers.places.tolist())
-    groups: dict[int, list[tuple[str, str, str, _EndOptics]]] = defaultdict(list)
-    for row, *link in links:
-        groups[int(makers.places[row])].append(cast(tuple, tuple(link)))
-    rules = []
-    for code, group in groups.items():
-        marks = makers.pool[code]
-        path = (*model.place(marks[0]).key_path, "hardware")
-        found = _declaration(document, path) if len(marks) == 1 else None
-        if found and len(group) == made[code]:
-            record, ends, written = found
-            named = _can_name_ends(record, ends)
-            needs: list[_EndOptics | None] = []
-            for _, a, b, optics in group:
-                if optics[0] != optics[1]:
-                    straight, crossed = _orders(ends, a, b)
-                    if straight == crossed or not named:
-                        needs = [None]
-                        break
-                    optics = (optics[1], optics[0]) if crossed else optics
-                needs.append(optics)
-            if (need := needs[0]) and all(one == need for one in needs):
-                _state_optics(record, ends, written, need)
-                continue
-        for name, a, b, optics in group:
-            by_end = zip((a, b), optics, strict=True)
-            hardware: _Document = {f"/{end}": use for end, use in by_end if use}
-            rules.append(_wire_rule(name, a, b, {"hardware": hardware}))
-    _append_rules(document, rules)
-
-
 def _refit_fabric(
     model: Model,
     roles: Mapping[str, str],
@@ -469,7 +422,7 @@ def _refit_fabric(
     table = model.links
     node_rows = {name: row for row, name in enumerate(model.nodes.addresses)}
     expected = _link_optics(model)
-    bare: list[tuple[int, str, str, str, _EndOptics]] = []
+    bare: list[_WireFact] = []
     document = cast(_Document, model_document(model))
     # Every copy of a site design shares the declarations of its links.
     stated: dict[_KeyPath, tuple[_Document, _Ends, _Document, _EndOptics]] = {}
@@ -488,7 +441,7 @@ def _refit_fabric(
         expected.update({(row, node_rows[end]): use for end, use in by_end.items()})
         fact = table.effective_at("hardware", row)
         if fact is None:
-            bare.append((row, name, a, b, new))
+            bare.append((name, a, b, {f"/{end}": use for end, use in by_end.items()}))
             continue
         path = model.place(fact[1][0]).key_path
         found = _declaration(document, path) if len(fact[1]) == 1 else None
@@ -497,7 +450,10 @@ def _refit_fabric(
         record, ends, written = found
         if new[0] != new[1]:
             # The model may list the ends of a link in the other order.
-            straight, crossed = _orders(ends, a, b)
+            straight, crossed = (
+                _names_end(ends[0], first) and _names_end(ends[1], second)
+                for first, second in ((a, b), (b, a))
+            )
             if straight == crossed:
                 raise _shared_optics(name) if straight else _unplaced_optics(name)
             if crossed:
@@ -508,7 +464,7 @@ def _refit_fabric(
         return model
     for record, ends, written, new in stated.values():
         _state_optics(record, ends, written, new)
-    _add_optics(model, document, bare)
+    _state_facts(document, "hardware", bare)
     refitted = build_model(document)
     # A declaration can reach links that the map does not name.
     actual = _link_optics(refitted)
@@ -610,10 +566,9 @@ def _equip(
             raise ValueError(f"{option} has no {_NOTHING[option]}: {names}")
     if platforms or wires:
         document = cast(_Document, model_document(model))
-        equipped = _state_platforms(model, document, roles, platforms)
-        _state_facts(document, wires)
-        if equipped or wires:
-            model = build_model(document)
+        _state_platforms(model, document, roles, platforms)
+        _state_facts(document, "hardware", wires, _equipped_links(model))
+        model = build_model(document)
     model = _refit_fabric(model, roles, fabric)
     _check_zero_wires(model)
     _check_fit(model, {}, {})
