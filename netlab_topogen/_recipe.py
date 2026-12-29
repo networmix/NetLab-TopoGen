@@ -29,6 +29,7 @@ from netlab_model import (
 
 from ._add import Origins, insert
 from ._failure_pools import FailurePools, failure_pools
+from ._nested import nested
 from ._site_split import OPTION, check_assumed_split
 
 _Document = dict[str, object]
@@ -216,35 +217,6 @@ def _same(before: object, after: object, *, mapping_order: bool = True) -> bool:
     return type(before) is type(after) and before == after
 
 
-def _nested(value: object) -> object:
-    """Write `attrs.kind: x` as `attrs: {kind: x}`, at every level.
-
-    A model that reads a map or a list from `vars` keeps the form of its source.
-    Once nothing reads one, all its sections are written in the nested form.
-    """
-    if isinstance(value, (list, tuple)):
-        return [_nested(item) for item in value]
-    if not isinstance(value, Mapping):
-        return value
-    result: dict[object, object] = {}
-    for key, item in value.items():
-        item = _nested(item)
-        steps = key.split(".") if isinstance(key, str) else [key]
-        for step in reversed(steps[1:]):
-            item = {step: item}
-        _merge(result, steps[0], item)
-    return result
-
-
-def _merge(fields: dict[object, object], key: object, value: object) -> None:
-    old = fields.get(key)
-    if isinstance(old, dict) and isinstance(value, dict):
-        for name, item in value.items():
-            _merge(old, name, item)
-    else:
-        fields[key] = value
-
-
 def _check_writes(
     before: Mapping[str, object],
     after: Mapping[str, object],
@@ -279,7 +251,7 @@ def _check_writes(
             if old is _MISSING and isinstance(new, Mapping) and new:
                 _check_writes({}, new, writes, child_prefix)
                 continue
-        if not _same(old, new) and not _same(_nested(old), _nested(new)):
+        if not _same(old, new) and not _same(nested(old), nested(new)):
             raise ValueError(f"undeclared write to section {section!r}")
 
 
@@ -480,12 +452,12 @@ def run(
                     if _section(document, section) is _MISSING:
                         raise ValueError(f"missing required section {section!r}")
                 position = Place("<recipe>", key_path=("recipe", Index(index), name))
-                file = None
+                file: object = None
                 try:
                     step.check_options(name, parameters)
                     arguments, recorded, input_digests = _arguments(parameters, step)
                     if isinstance(step, _AddStep):
-                        file = arguments.get("file")
+                        file = arguments.get("file", arguments)
                     after = step.function(model, **arguments)
                 except Refused as error:
                     if origins is None or not isinstance(step, _AddStep):

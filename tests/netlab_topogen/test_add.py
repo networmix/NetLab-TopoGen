@@ -1,6 +1,7 @@
 """Model declarations introduced between recipe steps."""
 
 from hashlib import sha256
+from json import dumps
 
 import pytest
 from netlab_model import (
@@ -12,7 +13,7 @@ from netlab_model import (
     write_model,
 )
 
-from netlab_topogen import RecipePosition, Step, add, run
+from netlab_topogen import RecipePosition, Step, add, builtin_steps, run
 
 
 def test_add_sections_in_order_and_capture_file_bytes(tmp_path):
@@ -158,3 +159,109 @@ def test_resumed_recipe_keeps_the_file_of_the_first_declaration(tmp_path):
     before, after = exc.value.refusals[0].places
     assert (before.source, before.line) == (str(path), 2)
     assert after.key_path == ("recipe", Index(1), "add", "physical", "a")
+
+
+_SIZED = {
+    "components": {
+        "Box": {},
+        "Optic": {"attrs.capacity": 800},
+        "Other": {"attrs.capacity": 800},
+    },
+    "physical": {
+        "A": {},
+        "B": {},
+        **{
+            name: {"ends": ["A", "B"], "attrs.kind": "metro_cable"}
+            for name in ("ab", "spare")
+        },
+    },
+    "network": {
+        "nodes": {name: {"attrs.role": "pop", "location": name} for name in "AB"},
+        "links": {
+            "ab": {
+                "ends": ["A", "B"],
+                "capacity": 800,
+                "attrs.kind": "intra_metro",
+                "via": "ab",
+            }
+        },
+    },
+    "rules": [{"links": "ab", "set": {"metric": 5}}],
+}
+_BUILD = [
+    {"wiring": {}},
+    {
+        "equipment": {
+            "platforms": {"core": "Box"},
+            "optics": {"core->core": "Optic"},
+        }
+    },
+    {"ports": {}},
+]
+
+
+@pytest.mark.parametrize(
+    ("rule", "step"),
+    [
+        ({"links": "ab/w01", "set": {"capacity": 1}}, "wiring"),
+        ({"links": "ab/w01", "set": {"hardware": {"component": "Other"}}}, "equipment"),
+        ({"nodes": "A/core", "set": {"hardware.component": "Other"}}, "equipment"),
+        ({"links": "ab/w01", "set": {"via": "/spare"}}, "ports"),
+        ({"links": "ab", "set": {"metric": 6}}, None),
+    ],
+)
+def test_a_refusal_leads_to_the_step_that_wrote_the_value(rule, step):
+    with pytest.raises(Refused) as exc:
+        run(
+            [*_BUILD, {"add": {"rules": [rule]}}],
+            steps=builtin_steps(),
+            start=build_model(read_document(dumps(_SIZED), name="start.yaml")),
+        )
+    before, after = exc.value.refusals[0].places
+    if step is None:
+        assert (before.source, before.key_path[:2]) == (
+            "start.yaml",
+            ("rules", Index(0)),
+        )
+    else:
+        index = [name for entry in _BUILD for name in entry].index(step)
+        assert before.source == "<recipe>"
+        assert before.key_path[:3] == ("recipe", Index(index), step)
+    assert after.key_path[:5] == ("recipe", Index(3), "add", "rules", Index(0))
+
+
+def test_a_refusal_leads_to_the_last_step_that_wrote_a_value_or_a_rule():
+    def edit(model, /, *, metric):
+        document = model_document(model)
+        document["network"]["links"]["ab"]["attrs"] = {"zone": {"name": metric}}
+        document["rules"][0]["set"]["metric"] = metric
+        return build_model(document)
+
+    start = {
+        "network": {
+            "nodes": {"A": {}, "B": {}},
+            "links": {"ab": {"ends": ["A", "B"], "capacity": 1, "attrs.zone": "x"}},
+        },
+        "rules": [
+            {"links": "ab", "set": {"metric": 1}},
+            {"links": "ab", "set": {"delay": 1}},
+        ],
+    }
+    steps = {"edit": Step(edit, writes=("network", "rules")), "add": add}
+    for change, index in (
+        ({"attrs.zone.name": 9}, 1),
+        ({"metric": 9}, 1),
+        ({"delay": 9}, None),
+    ):
+        late = {"rules": [{"links": "ab", "set": change}]}
+        with pytest.raises(Refused) as exc:
+            run(
+                [{"edit": {"metric": 2}}, {"edit": {"metric": 3}}, {"add": late}],
+                steps=steps,
+                start=build_model(start),
+            )
+        before = exc.value.refusals[0].places[0]
+        if index is None:
+            assert before.key_path == ("rules", Index(1), "set", "delay")
+        else:
+            assert before.key_path[:3] == ("recipe", Index(index), "edit")

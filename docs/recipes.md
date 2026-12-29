@@ -157,7 +157,8 @@ checks on stored records.
 
 When NetLab-Model refuses the declarations of an
 [`add`](#add-model-declarations) step, the refusal can point to declarations
-of earlier steps. To keep their locations across runs, pass an
+of earlier steps, or to the step that last wrote a value in one of them. To
+keep these locations across runs, pass an
 `Origins(start_model)` tracker as `origins=` to the first run and its `copy()`
 to each continuation.
 
