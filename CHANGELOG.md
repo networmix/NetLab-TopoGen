@@ -73,8 +73,11 @@ data centres one uncertain growth factor. Misspelt names in equipment maps, whic
 - **Fabric optics by end**. `fabric_optics` finds the optics of an end under every name that
   the model reads as this end, such as `/A` beside `A`, also for a link inside a link.
   Before, the step refused such links, and with them many that an earlier `equipment` step
-  had equipped. An end that the map does not name keeps its optics as they are written, so
-  a count from a variable still follows the variable.
+  had equipped. An end that the map does not name, or that has the optics of the map
+  already, stays as it is written, so a count from a variable still follows the variable.
+  The exception is a link whose `hardware` is one variable with the optics of each end: if
+  the step replaces one of them, it writes both into the link, and the other no longer
+  follows the variable.
 - **The same `equipment` step twice**. The second one leaves the model as it is. Before, it
   added rules that repeat the first, or wrote one optic for both ends in place of one for
   each, so that other rules could select the link.

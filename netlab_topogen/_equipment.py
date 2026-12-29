@@ -13,7 +13,6 @@ from netlab_model import (
     Index,
     Model,
     Number,
-    Table,
     build_model,
     installed_equipment,
     model_document,
@@ -119,19 +118,6 @@ def _literal_record(document: _Document, path: Iterable[object]) -> _Document | 
     return cast(_Document, record) if isinstance(record, dict) else None
 
 
-def _stating_records(
-    model: Model, document: _Document, table: Table, row: int
-) -> list[tuple[_KeyPath, _Document]]:
-    """The records that state the hardware of this element, each with its keys."""
-    fact = table.effective_at("hardware", row)
-    paths = [model.place(place).key_path for place in fact[1]] if fact else []
-    return [
-        (path[:-1], record)
-        for path in paths
-        if path[-1] == "hardware" and (record := _literal_record(document, path[:-1]))
-    ]
-
-
 def _node_path(document: _Document, address: str) -> tuple[str, ...] | None:
     """The keys under which a record can add to this node and to like ones beside it.
 
@@ -156,6 +142,14 @@ def _node_paths(address: str) -> Iterator[tuple[str, ...]]:
     return product(*({part, _COPY.sub("", part)} for part in address.split("/")))
 
 
+def _platform(component: str) -> _Document:
+    return {"component": component, "count": 1}
+
+
+def _platform_rule(nodes: list[object], component: str) -> _Document:
+    return {"nodes": nodes, "set": {"hardware": _platform(component)}}
+
+
 def _state_platforms(
     model: Model,
     document: _Document,
@@ -166,13 +160,19 @@ def _state_platforms(
 
     The record of the site states it once for the like devices of the site, if they
     have no hardware from anywhere else. The others get a rule for each platform.
+    What the record or such a rule says in these words is not written again.
     """
     nodes = model.nodes
     rows = range(len(nodes))
     groups: dict[tuple[str, ...], list[tuple[str, str]]] = defaultdict(list)
     ruled: dict[str, list[str]] = defaultdict(list)
-    for row, node, leaf, hardware in zip(
-        rows,
+    present: dict[str, set[object]] = {name: set() for name in platforms.values()}
+    for rule in cast(list[object], document.get("rules", [])):
+        if isinstance(rule, dict) and isinstance(rule.get("nodes"), list):
+            for component, named in present.items():
+                if rule == _platform_rule(rule["nodes"], component):
+                    named.update(rule["nodes"])
+    for node, leaf, hardware in zip(
         nodes.addresses,
         nodes.effective("is_leaf").value.decode(rows),
         nodes.column("hardware").decode(rows),
@@ -181,13 +181,15 @@ def _state_platforms(
         component = platforms.get(roles.get(node, ""))
         if not leaf or component is None:
             continue
-        stated = isinstance(hardware, Mapping)
-        if stated and any(
-            record["hardware"] == {"component": component, "count": 1}
-            for _, record in _stating_records(model, document, nodes, row)
-        ):
+        if f"/{node}" in present[component]:
             continue
-        path = None if stated else _node_path(document, node)
+        path = _node_path(document, node)
+        if path is not None and isinstance(hardware, Mapping):
+            keys = [key for part in path for key in ("nodes", part)]
+            record = _literal_record(document, ("network", *keys))
+            if record and record.get("hardware") == _platform(component):
+                continue
+            path = None
         if path is None:
             ruled[component].append(node)
         else:
@@ -205,14 +207,11 @@ def _state_platforms(
         for key in path:
             children = cast(_Document, record.setdefault("nodes", {}))
             record = cast(_Document, children.setdefault(key, {}))
-        record["hardware"] = {"component": components.pop(), "count": 1}
+        record["hardware"] = _platform(components.pop())
     _append_rules(
         document,
         (
-            {
-                "nodes": [f"/{node}" for node in names],
-                "set": {"hardware": {"component": component, "count": 1}},
-            }
+            _platform_rule([f"/{node}" for node in names], component)
             for component, names in ruled.items()
         ),
     )
@@ -401,43 +400,30 @@ def _shares_optics(written: object) -> bool:
     return not isinstance(written, dict) or "component" in written
 
 
-def _new_optics(
+def _end_keys(
     model: Model,
     row: int,
     ends: _Ends,
     record: _Document,
     variables: Mapping[str, object],
-    optics: _EndOptics,
-) -> dict[str, _Document] | None:
-    """The optics that this record of a link does not state in the same words yet.
+) -> dict[str, list[str]] | None:
+    """The keys that `hardware` in the record of a link has or can have for each end.
 
-    Each has the key that names its end in the record. The model says which end that
-    is. None if the record has no name for an end.
+    The model says which end a key means. None if the record has no name for an end.
     """
-    written = cast(_Document, _read(record["hardware"], variables))
+    written = _read(record["hardware"], variables)
     keys: dict[str, list[str]] = {end: [] for end in ends}
-    if _shares_optics(written):
-        optics = {end: use for end, use in optics.items() if record["hardware"] != use}
-        written = {}
-    for key in written:
-        address = _bound_steps(key, variables)
-        named = model.links.end_rows(row, address)
-        if not len(named) and "ends" not in record and not address.startswith("/"):
-            # A rule can write an address from the root without the slash.
-            named = model.links.end_rows(row, f"/{address}")
-        for node in model.nodes.address(named):
-            keys[node].append(key)
-    if not all(keys[end] for end in optics):
-        names = _written_ends(model, row, record, variables)
-        if names is None:
-            return None
-        keys = {end: keys[end] or [name] for end, name in zip(ends, names, strict=True)}
-    return {
-        key: use
-        for end, use in optics.items()
-        for key in keys[end]
-        if written.get(key) != use
-    }
+    if not _shares_optics(written):
+        for key in cast(_Document, written):
+            named = model.links.end_rows(row, _bound_steps(key, variables))
+            for node in model.nodes.address(named):
+                keys[node].append(key)
+    if all(keys.values()):
+        return keys
+    names = _written_ends(model, row, record, variables)
+    if names is None:
+        return None
+    return {end: keys[end] or [name] for end, name in zip(ends, names, strict=True)}
 
 
 def _replace_optics(
@@ -492,7 +478,8 @@ def _refit_fabric(
     sizes = _optic_sizes(model)
     table = model.links
     node_rows = {name: row for row, name in enumerate(model.nodes.addresses)}
-    expected = _link_optics(model)
+    installed = _link_optics(model)
+    expected = dict(installed)
     bare: list[_WireFact] = []
     document = cast(_Document, model_document(model))
     variables = cast(Mapping[str, object], document.get("vars", {}))
@@ -508,29 +495,33 @@ def _refit_fabric(
             for end, part in ((a, part_a), (b, part_b))
             if part is not None
         }
-        if not by_end:
+        new = {
+            end: use
+            for end, use in by_end.items()
+            if installed.get((row, node_rows[end])) != use
+        }
+        if not new:
             continue
-        expected.update({(row, node_rows[end]): use for end, use in by_end.items()})
+        expected.update({(row, node_rows[end]): use for end, use in new.items()})
         fact = table.effective_at("hardware", row)
         if fact is None:
             bare.append((name, a, b, {f"/{end}": use for end, use in by_end.items()}))
             continue
-        records = _stating_records(model, document, table, row)
-        if len(fact[1]) != 1 or not records:
-            raise _unplaced_optics(name)
-        ((path, record),) = records
-        new = _new_optics(model, row, (a, b), record, variables, by_end)
-        if not new and new is not None:
-            continue
-        if new is None or "ends" not in record:
+        path = model.place(fact[1][0]).key_path
+        record = _literal_record(document, path[:-1]) or {}
+        keys = None
+        if len(fact[1]) == 1 and path[-1] == "hardware" and "ends" in record:
+            keys = _end_keys(model, row, (a, b), record, variables)
+        if keys is None:
             raise _unplaced_optics(name)
         if path not in stated:
             ends = _written_ends(model, row, record, variables)
             stated[path] = record, ends, {}
         noted = stated[path][2]
-        if any(noted.setdefault(end, use) != use for end, use in new.items()):
-            raise _shared_optics(name)
-    if not stated and not bare:
+        for end, use in new.items():
+            if any(noted.setdefault(key, use) != use for key in keys[end]):
+                raise _shared_optics(name)
+    if expected == installed:
         return model
     for record, ends, new in stated.values():
         _replace_optics(record, ends, new, variables)

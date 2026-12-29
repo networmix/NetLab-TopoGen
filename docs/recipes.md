@@ -830,7 +830,10 @@ needs an assignment at both ends. An optic must have a positive
 
 `fabric_optics` has the same form and replaces the optics on the links inside
 sites, which have `attrs.kind: fabric`. An end whose pair is not in the map
-keeps the optics of its design, as they are written there.
+keeps the optics of its design, as they are written there. So does an end that
+already has the optics of the map. If the `hardware` of a link is one variable
+with the optics of each end, replacing one of them writes both into the link,
+and the other no longer follows the variable.
 
 Each end gets the smallest whole number of optics that covers the capacity of
 the wire. At 800 Gb/s per optic, a wire of 1601 Gb/s needs three at each end.

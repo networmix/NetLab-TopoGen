@@ -952,6 +952,51 @@ def test_a_rule_can_state_the_optics_of_the_map_under_any_name(name):
     assert model_document(_equip(document, fabric_optics=both)) == before
 
 
+def test_a_rule_that_equips_one_link_does_not_stand_for_another():
+    """`*/r` in the site `X` is `X/T/r`, so the rule gives `f` nothing."""
+    short = {"component": "Short", "count": 2}
+    document = _fabric_link({"r": "leaf", "t": "spine"}, ends=["r", "t"])
+    network = document["network"]
+    network["nodes"]["T"] = {"nodes": {"r": {"attrs.role": "leaf"}}}
+    network["links"]["g"] = {**network["links"]["f"], "ends": ["T/r", "t"]}
+    document["rules"] = [{"links": "/X/*", "set": {"hardware": {"*/r": short}}}]
+    document = _in_site(document)
+    assert _fabric(build_model(document)) == {("leaf", "Short", 2): 1}
+    with pytest.raises(ValueError, match="'X/f'.*only optics that the link itself"):
+        _equip(document, fabric_optics={"leaf->spine": "Short"})
+
+
+def test_an_end_that_has_the_optics_of_the_map_stays_as_it_is_written():
+    document = _fabric_link({"L": "leaf", "S": "spine"}, ends=["L", "S"])
+    document["vars"] = {"part": "Short"}
+    document["network"]["links"]["f"]["hardware"] = {
+        "L": {"component": "$part", "count": 2},
+        "S": {"component": "Wide", "count": 1},
+    }
+    both = {"leaf->spine": "Short", "spine->leaf": "Short"}
+    after = model_document(_equip(document, fabric_optics=both))
+    assert after["network"]["links"]["f"]["hardware"] == {
+        "L": {"component": "$part", "count": 2},
+        "S": {"component": "Short", "count": 2},
+    }
+
+
+@pytest.mark.parametrize("table", [False, True])
+def test_a_second_equal_step_keeps_the_rules_of_platforms(table):
+    document = _fabric_link({"L": "leaf", "S": "spine"}, ends=["L", "S"])
+    if table:
+        document["vars"] = {"devices": document["network"]["nodes"]}
+        document["network"]["nodes"] = "$devices"
+    own = [
+        {"nodes": "/L", "set": {"hardware.component": "Chassis"}},
+        {"nodes": "/L", "set": {"hardware.count": 1}},
+    ]
+    params = {"platforms": {"leaf": "Chassis", "spine": "Chassis"}}
+    once = model_document(_equip(document, **params))
+    once["rules"] = [own[0], *once.get("rules", []), own[1]]
+    assert model_document(_equip(once, **params)) == model_document(build_model(once))
+
+
 @pytest.mark.parametrize(
     ("optics", "message"),
     [
