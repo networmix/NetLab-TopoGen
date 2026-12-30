@@ -5,7 +5,7 @@ build-backend = "setuptools.build_meta"
 [project]
 name = "netlab-topogen"
 version = "0.11.0"
-description = "Generate NetLab model documents with Python recipes."
+description = "Generate network models from recipes and import geography and link lists."
 readme = "README.md"
 authors = [{ name = "Andrey Golovanov" }]
 license = "MIT"
@@ -64,6 +64,7 @@ dev = [
 
 [project.urls]
 Repository = "https://github.com/networmix/NetLab-TopoGen"
+Documentation = "https://github.com/networmix/NetLab-TopoGen/blob/main/docs/recipes.md"
 Changelog = "https://github.com/networmix/NetLab-TopoGen/blob/main/CHANGELOG.md"
 Issues = "https://github.com/networmix/NetLab-TopoGen/issues"
 
