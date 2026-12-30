@@ -635,6 +635,10 @@ def _equip(
     fabric_optics: dict[str, str] | None = None,
     unused_names: str = "refuse",
 ) -> Model:
+    """Assign platforms by device role and fit optics by the roles at both ends.
+
+    `optics` applies to site wires. `fabric_optics` replaces optics inside sites.
+    """
     allow_unused = _allows_unused(unused_names)
     platforms = _assignments(platforms, "platforms")
     pairs = role_optics(_assignments(optics, "optics"))

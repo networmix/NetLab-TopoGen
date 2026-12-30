@@ -336,9 +336,10 @@ def _entries(
 def check_recipe(recipe: Iterable[object], steps: Mapping[str, Step]) -> None:
     """Check that each entry maps the name of one of *steps* to its parameters.
 
-    ``run`` makes the same check before it calls the first step. The parameters
-    themselves are checked only by the step when it runs. A malformed entry raises
-    a ``ValueError`` whose ``recipe_position`` is the ``RecipePosition`` of the entry.
+    ``run`` makes the same structural check before it calls the first step.
+    Option names, values and files are checked at the entry's turn. A malformed
+    entry raises a ``ValueError`` with the entry's ``RecipePosition`` in
+    ``recipe_position``.
     """
     _entries(recipe, steps)
 

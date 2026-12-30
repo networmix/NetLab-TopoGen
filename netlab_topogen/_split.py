@@ -15,7 +15,8 @@ def split_capacity(
     Every wire gets the whole quotient, and the first names in Python's string
     order get one unit more until the remainder is used up. The result has the
     names in that order. A float counts at its exact binary value. An invalid
-    budget or name raises ``ValueError``.
+    budget, an empty iterable or an invalid name raises ``ValueError``.
+    Passing a string or bytes as the iterable raises ``TypeError``.
     """
     if isinstance(budget, bool) or not isinstance(budget, (float, Rational)):
         raise ValueError(f"budget must be a number, not {type(budget).__name__}")

@@ -25,7 +25,7 @@ _LIST_DELIMITER = re.compile(r""""(?:[^"\\]|\\.|"")*"|'[^']*'|\\.|[,#]""")
 
 
 class LinkImportError(ValueError):
-    """An invalid field or record, with its one-based input line."""
+    """An invalid field or record. The `line` attribute is the one-based input line."""
 
     def __init__(self, line: int, message: str) -> None:
         self.line = line
@@ -34,7 +34,11 @@ class LinkImportError(ValueError):
 
 @dataclass(frozen=True, slots=True)
 class MissingMeasurement:
-    """A measurement absent from the source list of links."""
+    """An absent measurement, with its table, record address, field and input line.
+
+    The line is one-based. For missing node coordinates, it is the first mention
+    of the node.
+    """
 
     kind: str
     address: str
@@ -44,7 +48,11 @@ class MissingMeasurement:
 
 @dataclass(frozen=True, slots=True)
 class LinkList:
-    """A list of links read into a model draft, with its missing measurements."""
+    """An imported model draft, its missing measurements, format and place groups.
+
+    Complete the missing capacities in `document` before building the model.
+    The groups in `places` contain only nodes with known coordinates.
+    """
 
     document: dict[str, Any]
     missing: tuple[MissingMeasurement, ...]
@@ -320,17 +328,18 @@ def read_links(
 ) -> LinkList:
     """Read CSV, text or GML into a draft with missing facts and nearby places.
 
-    Omit *format* to detect it from the input.
-    Link rows give two ends and an optional rate in Gb/s. GML `LinkSpeedRaw`
-    is in bits per second. Text and CSV also accept an explicit node row
-    with latitude and longitude. `places` may supply a position by exact
-    node name where the input gives none.
+    Omit *format* to detect it from the input. Bytes must be UTF-8. Link rows in
+    text and CSV give two ends and an optional capacity in Gb/s. Text and
+    headerless CSV also accept node rows with a name, latitude and longitude.
+    Undirected GML gives `LinkSpeedRaw` in bits per second. `places` may supply
+    a position by exact node name where the input gives none.
 
     Two positioned nodes at most *near_km* apart by great-circle distance
-    join the same group. Groups are connected components, so A and C can
-    join through B. Each group gives the mean direction of its nodes on the
-    sphere and is ordered by its first node name. Nodes without coordinates
-    appear in the missing facts and are left out of the groups.
+    join the same group. The default is 30 km. Groups are connected components,
+    so A and C can join through B. Each group gives the mean direction of its
+    nodes on the sphere and is ordered by its first node name. Nodes without
+    coordinates appear in the missing facts. An invalid row raises
+    `LinkImportError` with its input line.
     """
     if isinstance(data, bytes):
         try:

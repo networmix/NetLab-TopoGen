@@ -339,6 +339,10 @@ def _generate_geography(
     conus_boundary: bytes,
     settings: dict[str, dict[str, Any]] | None = None,
 ) -> Model:
+    """Replace physical geography with cities and corridors from three Census ZIPs.
+
+    Distance settings and generated lengths use the model's length unit.
+    """
     document = model_document(model)
     units_per_kilometre = _units_per_kilometre(model)
     try:

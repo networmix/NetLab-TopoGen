@@ -147,11 +147,13 @@ and a file `SHA256SUMS` with the digest and name of each, one per line.
 ## Read a list of links
 
 `read_links(data, format="csv")` takes UTF-8 bytes or text and returns a model
-draft in `LinkList.document`. A CSV row has source, target and optional
-capacity. A header fixes these columns, including for a node named `link` or
-`node`. For whitespace-separated text use
-`format="text"`. Use `node NYC 40 -74` to state coordinates and `link A B 10`
-to mark a link explicitly when the row would be ambiguous.
+draft in `LinkList.document`. Each CSV link row has a source, a target and
+an optional capacity. The optional header is `source,target` or
+`source,target,capacity`. It fixes the interpretation of the columns, including
+for a node named `link` or `node`. With whitespace-separated text, use
+`node NYC 40 -74` to state coordinates and `link A B 10` to mark a link
+explicitly when the row would be ambiguous. Headerless CSV also accepts these
+row prefixes, with commas between fields.
 
 For undirected `format="gml"`, a node takes its label or its ID and can state
 `Latitude` and `Longitude`. `LinkSpeedRaw` gives bits per second. The draft
@@ -166,8 +168,8 @@ input line.
 
 Omit `format` to detect the format and read the selected name from
 `LinkList.format`. Each group in `LinkList.places` gives the sorted names of
-its nodes and their spherical center as `(latitude, longitude)`. Nodes at most
+its nodes and their spherical centre as `(latitude, longitude)`. Nodes at most
 `near_km` apart by great-circle distance join the same group. The default is
 30 km. If A is near B and B is near C, all three join the same group. Nodes
 without coordinates appear in `missing`. A group whose mean direction
-vanishes has no center.
+vanishes has no centre.

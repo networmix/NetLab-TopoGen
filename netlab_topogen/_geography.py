@@ -67,6 +67,7 @@ def _declares_time(physical: object) -> bool:
 
 
 def _read_geography(model: Model, /, *, file: Model) -> Model:
+    """Replace physical geography with the map in a compatible model document."""
     document = model_document(model)
     geography_document = model_document(file)
     (source,) = file.sources

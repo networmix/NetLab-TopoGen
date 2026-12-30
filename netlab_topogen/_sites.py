@@ -42,6 +42,7 @@ def _metro_children(physical: dict[str, object], metro: str) -> dict[str, object
 
 
 def _generate_sites(model: Model, /, *, pops: int, dc_at: list[str]) -> Model:
+    """Place `pops` points of presence in each metro and a data centre at each `dc_at`."""
     if isinstance(pops, bool) or not isinstance(pops, int) or pops < 0:
         raise ValueError("pops must be a nonnegative integer")
     if not isinstance(dc_at, list) or not all(isinstance(name, str) for name in dc_at):

@@ -381,6 +381,7 @@ def _wire(
     at: list[str] | None = None,
     wire_capacity: int | float | None = None,
 ) -> Model:
+    """Expand sites into devices and split site budgets among the wires connecting them."""
     if wire_capacity is not None and (
         type(wire_capacity) not in (int, float)
         or (isinstance(wire_capacity, float) and not isfinite(wire_capacity))

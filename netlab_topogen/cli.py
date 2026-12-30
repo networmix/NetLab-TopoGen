@@ -32,9 +32,10 @@ def _read_settings(path: Path) -> dict[str, object]:
 
 
 def main() -> None:
+    """Generate a model geography document from local US Census archives."""
     parser = argparse.ArgumentParser(
         prog="netlab-topogen",
-        description="Generate NetLab model geography from local Census archives.",
+        description="Generate NetLab model geography from local US Census archives.",
     )
     commands = parser.add_subparsers(dest="command", required=True)
     generate = commands.add_parser(
@@ -50,13 +51,13 @@ def main() -> None:
         "--tiger-roads",
         required=True,
         type=Path,
-        help="Census ZIP archive of primary roads, for the corridors",
+        help="Census ZIP archive of roads (uses primary and secondary roads by default)",
     )
     generate.add_argument(
         "--conus-boundary",
         required=True,
         type=Path,
-        help="Census ZIP archive of state boundaries, to leave out cities beyond the contiguous states",
+        help="Census ZIP archive of state boundaries, used to select the contiguous US",
     )
     generate.add_argument(
         "--settings", type=Path, help="YAML file with Census geography settings"
@@ -66,7 +67,7 @@ def main() -> None:
         "--output",
         required=True,
         type=Path,
-        help="Geography file to write; an existing file is replaced",
+        help="Write the geography as a model document, replacing any existing file",
     )
     args = parser.parse_args()
 

@@ -96,7 +96,8 @@ netlab-topogen generate \
 ```
 
 This writes `census.geo.yaml` with two cities and one corridor about 870.46 km
-long, ready for the [`geography` step](#read-a-geography-file). The settings
+long, ready for the [`geography` step](#read-a-geography-file). The command writes
+compact JSON, which the model reader accepts with this filename. The settings
 file has the same keys as the `settings` parameter of the Python step
 described below, and without `--settings` the defaults apply. Lengths,
 distances and radii are in kilometres, because the command starts from an
@@ -145,9 +146,10 @@ section together with its `units.length`, which you may omit for kilometres.
 
 [`settings`](../netlab_topogen/schemas/geography_settings.json) groups its
 options into `projection`, `clustering`, `highway_processing`, `corridors` and
-`validation`. An omitted option has its default, and an unknown one is
-refused. Options that count something, such as `corridors.k_paths`, must be
-written as integers: `1.0` and booleans are refused.
+`validation`. Omit an option to use its default. Unknown options are refused,
+as are decimals such as `1.0` and booleans where an integer is required.
+`projection.target_crs` sets the projected coordinate system for road and
+access-fibre measurements. It must use metres and defaults to `EPSG:5070`.
 
 The step builds the network of corridors in four stages.
 
@@ -161,7 +163,10 @@ The step builds the network of corridors in four stages.
    measured as the straight line between two consecutive moved vertices. If the
    resulting road network is in several pieces, the step keeps the one with the
    most road length, counting each edge once. Between pieces of equal length it
-   keeps the one with the smallest vertex, comparing x and then y.
+   keeps the one with the smallest vertex, comparing x and then y. Graph
+   validation warns of vertices whose degree exceeds
+   `validation.high_degree_warning` (20) and refuses the graph if any degree
+   exceeds `validation.max_degree_threshold` (1000).
 2. **Cities.** The step takes the `clustering.metro_clusters` urban areas with
    the most land, 30 by default and at least 2. To leave certain areas out,
    list patterns in `clustering.exclude_metro_clusters`. To make sure that
@@ -248,11 +253,15 @@ A city is named after its Census area and the code of that area, for example
 name for labels, such as `Dallas--Fort Worth--Arlington, TX`, and
 `attrs.data_source` the credit `U.S. Census Bureau, TIGER/Line`. An area with a
 dollar sign in its name is refused, because a model would read a variable
-there. `attrs.lat` and `attrs.lon` give the centre in WGS 84 degrees at full
-precision. `attrs.radius` is the radius of a circle with the land area of the
-city, limited to `clustering.max_uac_radius` (default 100 km) and then
-rounded. The [`site_links` step](recipes.md#connect-sites) computes the
-lengths of cables within the city from it.
+there. The centre is a representative point inside the urban area. Its
+projected coordinates in metres are rounded to
+`clustering.coordinate_precision` decimal places (default 1), then converted
+to WGS 84 degrees for `attrs.lat` and `attrs.lon`. `attrs.radius` is the
+radius of a circle with the city's land area, limited to
+`clustering.max_uac_radius` (default 100 km). It is rounded to
+`clustering.area_precision` decimal places (default 2) in kilometres before
+conversion to the model's length unit. The [`site_links` step](recipes.md#connect-sites)
+uses this radius to compute the lengths of cables within the city.
 
 Only roads and access fibres that a corridor uses are written. A city centre
 that lies on a road vertex needs no access fibre and has none.
@@ -310,21 +319,22 @@ of 4 km:
 | `any: 1` | 3/4 | 1/2 |
 | `probability: 0.1` | 0.271 | 0.1 |
 
-Only one cut drawn in proportion to length keeps its chances, and only if the
-failure set contains either all segments that were joined into one or none of
-them. The other laws change as follows:
+For a single cut drawn in proportion to length, the chances stay the same
+when the failure set contains either all the segments of each joined stretch
+or none. Other laws depend on how the road is divided:
 
-- With `any: 2` or more, two cuts can fall on separate segments of one road,
-  but not on the same joined segment. More different roads are cut. If fewer
-  segments than `any` asks for remain, the model is refused.
+- With `any: 2` or more, cuts that could fall on separate parts of a stretch
+  now compete for one joined segment. This changes which combinations of
+  roads can be cut and their chances. If fewer segments than `any` asks for
+  remain, the model is refused.
 - With `probability`, a corridor of fewer segments fails less often.
 - With a `mean` in `time_to_failure`, fewer segments give fewer failures. With
   a `rate` per length, the expected number of cuts stays the same while the road
   is up. A road under repair cannot be cut again, so `probability: steady_state`
   and runs over time still change, by little if repairs are short compared with
   the time between cuts.
-- A drawn study with the same `seed` draws other cases, also where the chances
-  are the same.
+- A drawn study can give different cases with the same `seed`, even where the
+  chances are the same.
 
 A selection by the name of a segment or of a junction that disappeared no
 longer finds it. If segments should fail independently, or if you compare with

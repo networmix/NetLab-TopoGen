@@ -82,7 +82,8 @@ Parameters are checked when the step runs. If you misspell an option, the
 error names the step and the unknown option and lists the options the step
 accepts. To check names alone before binding values or reading files, call
 `step.check_options(name, parameters)` with the registered step name.
-Custom steps that take `**kwargs` check those names themselves.
+`step.option_names()` returns the accepted names, or `None` if the step has
+no fixed list. Custom steps that take `**kwargs` check those names themselves.
 
 A recipe stops at a missing required section, an undeclared write, a result
 that is not a `Model`, or any exception in a step. If an entry causes the
