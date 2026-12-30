@@ -34,6 +34,7 @@ def _generate_site_links(
     dc_to_pop: int | float,
     inter_metro_corridor: int | float,
 ) -> Model:
+    """Connect sites with the stated capacities and metrics derived from route lengths."""
     capacity = {
         "intra_metro": intra_metro,
         "dc_to_pop": dc_to_pop,

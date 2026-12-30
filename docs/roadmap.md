@@ -43,7 +43,7 @@ available until its row says so.
 | RECIPE-GEOGRAPHY | Read places, highway segments, access fibres and corridors in a recipe and check that the geography and recipe use the same length unit. | RECIPE-RUN | ready | implemented | [Geography recipe](geography.md#read-a-geography-file), [geography tests](../tests/netlab_topogen/test_geography.py) |
 | CENSUS-GEOGRAPHY | Generate reusable Census geography in the model length unit, including metro ring radii. Read CLI settings with located duplicate-key refusal. | RECIPE-GEOGRAPHY | ready | implemented | [Census recipe](geography.md#generate-geography-from-census-data), [Census tests](../tests/netlab_topogen/test_census_geography.py) |
 | CENSUS-METRO-MARKS | Divide highway segments and access fibres at metro boundaries and list the metros containing each piece (`attrs.metros`), so a failure law can leave metro roads out with an ordinary selector. | CENSUS-GEOGRAPHY | not needed | implemented | [Census recipe](geography.md#generate-geography-from-census-data), [Census tests](../tests/netlab_topogen/test_census_geography.py) |
-| CENSUS-JOIN | On an explicit length limit, join road segments that meet at a junction without coordinates and lie in the same metros. Keep corridor lengths, metro lengths and located places, and document which failure laws change. | CENSUS-METRO-MARKS | not needed | implemented | [Joining](geography.md#join-road-segments), [Census tests](../tests/netlab_topogen/test_census_geography.py) |
+| CENSUS-JOIN | On an explicit length limit, join road segments in the same metros where the junction is neither a fork nor a significant bend. Keep corridor lengths and lengths within each metro, and document which failure laws change. | CENSUS-METRO-MARKS | not needed | implemented | [Joining](geography.md#join-road-segments), [Census tests](../tests/netlab_topogen/test_census_geography.py) |
 | RECIPE-SITES | Generate PoPs and data centres with same-named physical site places inside their tagged metros. | RECIPE-GEOGRAPHY | not needed | implemented | [Sites recipe](recipes.md#generate-sites), [sites tests](../tests/netlab_topogen/test_sites.py) |
 | RECIPE-SITE-LINKS | Connect sites with stable names and positive recipe capacities. Derive integer metrics from metro cable arcs and corridor lengths. | RECIPE-SITES | not needed | implemented | [Site links recipe](recipes.md#connect-sites), [site links tests](../tests/netlab_topogen/test_site_links.py) |
 | RECIPE-TRAFFIC | Generate `uniform`, `gravity` or `random_hose` demand matrices in model units, or reuse a frozen matrix. `gravity` and `random_hose` support hard same-metro exclusion. With `pair_sets`, write the generated demands as one set for each pair of data centres with positive traffic. | RECIPE-SITES | not needed | implemented | [Traffic recipe](recipes.md#generate-or-replay-traffic), [traffic tests](../tests/netlab_topogen/test_traffic.py) |
@@ -69,12 +69,12 @@ Not scheduled. One entry per item: what it is, and why it is not scheduled or wh
   tier 1 at the top, and its topology views return the value that a model declares. None of the packaged designs
   declares one. In `clos_l16_s4` the spines would be tier 1 and the leaves tier 2. The dragonfly designs also give
   their routers the role `leaf` but have no tiers, so the tier cannot follow from the role. Worth doing once a drawing
-  or a report orders devices by tier; NetLab's page does not read the value yet.
+  or a report orders devices by tier.
 - **Augmentation that keeps earlier wiring**: add the wires of an augmented link after `wiring`, so that every earlier
   wire keeps its devices. Today `wiring` runs on the raised budgets, and with `wire_capacity` a larger budget can move
   wires of other links to other devices of the same site. For example, a site with the design `clos_l16_s4` has three
   links of two wires each. Doubling the first moves the second from leaves 3 and 4 to leaves 5 and 6, and the third
-  from 5 and 6 to 7 and 8. Worth doing once users plan work on a network in service instead of comparing two designs.
+  from leaves 5 and 6 to leaves 7 and 8. Worth doing once users plan changes to a network in service.
 - **Augmentation by an amount or to a minimum**: let an `augment` entry add a capacity or raise a link to a stated
   minimum. Today an entry has exactly `match` and `factor`, and the capacity that the factor multiplies is known only
   after `sizing`. An amount for a whole corridor first needs a rule that divides it among the corridor's links. Worth

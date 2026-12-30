@@ -209,6 +209,7 @@ def _size(
     keep_base: bool = True,
     split_over_pops: str | None = None,
 ) -> Model:
+    """Size plain site links for a demand matrix, then apply margins and rounding."""
     check_split(split_over_pops)
     if not isinstance(matrix, str) or not matrix:
         raise ValueError("matrix must be a nonempty demand matrix address")

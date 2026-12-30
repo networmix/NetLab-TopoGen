@@ -92,14 +92,6 @@ NetLab-Model 0.5.0.
 - **Tables from variables**. A recipe with an `add` step accepts a start model whose whole
   `network.nodes` or `network.links` is read from a variable. Before, it stopped with an
   `AttributeError`.
-- **Fabric optics by end**. `fabric_optics` finds the optics of an end under every name that
-  the model reads as this end, such as `/A` beside `A`, also for a link inside a link.
-  Before, the step refused such links, and with them many that an earlier `equipment` step
-  had equipped. An end that the map does not name, or that has the optics of the map
-  already, stays as it is written, so a count from a variable still follows the variable.
-  The exception is a link whose `hardware` is one variable with the optics of each end: if
-  the step replaces one of them, it writes both into the link, and the other no longer
-  follows the variable.
 - **The same `equipment` step twice**. The second one leaves the model as it is. Before, it
   added rules that repeat the first, or wrote one optic for both ends in place of one for
   each, so that other rules could select the link.
@@ -111,11 +103,11 @@ NetLab-Model 0.5.0.
 
 ### Added
 
-- **Fewer road segments**: the setting `corridors.max_joined_length` of
-  `geography_from_census` joins neighbouring road segments up to a length. Lengths,
-  cities and all places with coordinates stay, and a joined segment keeps within 500 m
-  of its road. Failure laws that depend on the number of segments change, and so do
-  rules that select segments by their length. See [join road
+- **Fewer road segments**: `corridors.max_joined_length` joins neighbouring road
+  segments up to the specified length. It preserves corridor lengths, cities,
+  forks and bends where the join would move the road by more than 500 m.
+  Junctions between joined segments disappear. Failure laws that count segments
+  and rules that select segments by length can change. See [join road
   segments](docs/geography.md#join-road-segments).
 - **Cities to leave out**: `clustering.exclude_metro_clusters` of
   `geography_from_census` leaves out the cities whose names match its patterns, and the
@@ -148,7 +140,12 @@ NetLab-Model 0.5.0.
   [one table for several designs](docs/recipes.md#one-table-for-several-designs).
 - **Optics inside sites**: `fabric_optics` in `equipment` replaces the optics of a
   site design by role pair, counts them for the capacity of the links and checks
-  the ports. See [optics inside a site](docs/recipes.md#optics-inside-a-site).
+  the ports. It resolves written endpoint addresses, such as `A` and `/A`,
+  including on links inside other links. An end keeps its written optics if its
+  role pair is absent from the map or it already has the mapped optics. If one
+  variable supplies all the hardware of a link, replacing either end writes
+  the hardware for both ends into that link.
+  See [optics inside a site](docs/recipes.md#optics-inside-a-site).
 - **Health and campaigns**: `add` accepts the sections `health` and `campaigns`.
 - **Recipes in Python**: `builtin_steps()` returns the built-in steps. `run` can
   continue a recipe from its earlier records with `prefix` and hand each intermediate
@@ -383,7 +380,7 @@ the geography that a recipe can read.
 - **BREAKING**: **Blueprints**: Replace `{var}` link selectors in `lib/blueprints.yml` with `$var` or `${var}`.
 - **BREAKING**: **Traffic**: Use preset names in `traffic.flow_policy_config`. Capacity sizing now rejects unsupported demand endpoints instead of silently skipping their traffic.
 - **BREAKING**: **Graphs**: Regenerate saved graphs with `topogen generate`; corridor JSON now requires a `MultiGraph` with explicit edge keys.
-- **BREAKING**: **Config**: Remove ignored metadata, road-processing controls, `edge_select`, component assignments/library fields and scenario overrides. See the [current schema](topogen/schemas/topogen_config.json) for supported settings.
+- **BREAKING**: **Config**: Remove ignored metadata, road-processing controls, `edge_select`, component assignments/library fields and scenario overrides. See the [0.5.0 schema](https://github.com/networmix/NetLab-TopoGen/blob/v0.5.0/topogen/schemas/topogen_config.json) for supported settings.
 - **BREAKING**: **Optics**: Define each direction explicitly with `local->remote` mappings; reverse assignments are no longer inferred. Use `role|role` strings for link role selectors.
 - **Validation**: Reject ambiguous or invalid configuration, including duplicate metro overrides, fractional integer fields, non-finite numbers and unmatched forced metros. Geographic calculations require a projected CRS in metres.
 - **Build**: Reuse generated traffic and the expanded device network across capacity checks, hardware assignment and output.

@@ -55,6 +55,7 @@ def _raised(capacity: Number, factor: Fraction, written: object, name: str) -> i
 
 
 def _augment(model: Model, /, *, links: list[dict[str, object]]) -> Model:
+    """Multiply selected plain link budgets by their factors before wiring."""
     if not isinstance(links, list):
         raise ValueError("links must be a list of entries")
     document = model_document(model)

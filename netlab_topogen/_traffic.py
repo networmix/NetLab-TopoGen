@@ -647,6 +647,7 @@ def _check_literal_demands(demands: object, filename: str) -> bool:
 
 
 def _traffic(model: Model, /, *, file: Model | None = None, **parameters) -> Model:
+    """Replace demands with generated traffic matrices or replay them from a model file."""
     document = cast(dict[str, object], model_document(model))
     if file is None:
         return build_model({**document, "demands": _generate(model, **parameters)})

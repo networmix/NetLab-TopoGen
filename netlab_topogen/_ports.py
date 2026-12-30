@@ -286,6 +286,10 @@ def _place_ports(
     ports_per_card: dict[str, int] | None = None,
     unused_names: str = "refuse",
 ) -> Model:
+    """Lay out cards and ports and connect the site wires to them.
+
+    `ports_per_card` gives the number of ports per card by platform.
+    """
     allow_unused = _allows_unused(unused_names)
     if (
         type(port_size) not in (int, float)

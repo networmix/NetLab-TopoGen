@@ -50,6 +50,7 @@ def _merge(target: dict, additions: Mapping, path: tuple = ()) -> None:
 def insert(
     model: Model, /, *, file: Document | None = None, **sections: object
 ) -> Model:
+    """Merge a document or inline sections into the model and validate the result."""
     if file is not None:
         sections = cast(dict, file.data())
     result = cast(dict, model_document(model))
@@ -125,6 +126,8 @@ class Origins:
     def remember(
         self, before: Mapping, after: Mapping, step: Place, file: object
     ) -> None:
+        """Track the declarations and values changed by this step or input document."""
+
         def here(*path) -> Place:
             if isinstance(file, Document):
                 return file.place(*path)
@@ -207,6 +210,10 @@ class Origins:
     def locate(
         self, error: Refused, step: Place, file: object, skip_rules: int
     ) -> Refused:
+        """Resolve merge locations to the step, input file or earlier declaration.
+
+        `skip_rules` is the number of rules that were already in the model.
+        """
         added = file.data() if isinstance(file, Document) else file
 
         def original(place: Place) -> Place:
