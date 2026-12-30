@@ -111,9 +111,11 @@ def _turn(devices: Sequence[str]) -> list[str]:
 def spread_wires(devices: Sequence[str], counts: Sequence[int]) -> Iterator[list[str]]:
     """The devices at one site for the wires of each link, wire by wire.
 
-    No device takes a second wire of a link before all have one. Within this limit
-    each wire goes to the part in which the link has the fewest wires, from the top
-    level down, and among equal parts to the one with the most places left.
+    A link first takes whole rounds, one wire on every device in each. The wires that
+    remain are divided equally among the parts, from the top level down, as far as
+    these have devices. A wire left over goes to the part with the most places left.
+    The order of the wires follows from the devices chosen for the remaining wires,
+    or from the wires of earlier links if none remain.
     """
     turn = _turn(devices)
     position = {device: i for i, device in enumerate(turn)}
@@ -121,7 +123,7 @@ def spread_wires(devices: Sequence[str], counts: Sequence[int]) -> Iterator[list
     for count, chosen in zip(counts, _choose(devices, counts), strict=True):
         start = earlier % len(turn)
         if chosen:
-            # The same devices give the same wires: begin after the longest gap.
+            # The same chosen devices give the same wires: begin after the longest gap.
             at = sorted(position[device] for device in chosen)
             gaps = (
                 (b - a - 1) % len(turn) for a, b in zip([at[-1], *at], at, strict=False)

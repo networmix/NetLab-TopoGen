@@ -762,15 +762,18 @@ budget.
 These wires are spread over the parts of a site, so that the loss of one part
 leaves other wires of the link. A part is a device or a record that holds devices,
 such as a rack or a hall. Such a record can fail as a whole, and all its devices
-fail with it. A link takes its wires one at a time. The next one goes to the hall
-in which the link has the fewest wires so far, there to the rack with the fewest,
-and there to a device without one. Among equal parts it goes to the one with the
-most places left. A full part gets no more: no device takes a second wire of a link
-before every edge device of the site has one.
+fail with it. A link first takes whole rounds, with one wire on every edge device of
+the site in each. The wires that remain are too few for another round. The step
+divides them equally among the halls, then among the racks of each hall and the
+devices of each rack, as far as these have devices for them. If the division leaves
+a wire over, it goes to the part with the most places left. The names of the wires
+follow from the devices chosen in this way, so `w01` and `w02` can be in one rack
+although the link also reaches another.
 
 For example, a site has a rack `a` with two routers and a rack `b` with four. A link
 of four wires has two in each rack, and one of five wires has two in `a` and three
-in `b`. If `a` had only one router, every link of two or more wires would end on it.
+in `b`. One of seven wires has a whole round and one wire more, so two or three in
+`a`. If `a` had only one router, every link of two or more wires would end on it.
 A small rack thus needs more ports for each router, and its routers carry a larger
 share of the traffic. If the devices do not fail together, for example because the
 records only tell old routers from new ones, write them beside each other in the
@@ -791,11 +794,12 @@ links that use them. You can then [move the end of a wire](#move-the-end-of-a-wi
 A change of the network can move wires that you did not touch. The step goes through
 the links in a fixed order, so a new link can change the devices of those after it.
 It can also change those before it if the devices now need more places. A new device
-can change all links of its site. As long as the devices of a site stay as they are,
-a link that keeps its set of devices also keeps every wire on its device. The
-exception is a link whose number of wires is a multiple of the number of edge
-devices: it has all devices, but its first wire follows the wires of the links
-before it.
+can change all links of its site. While the devices of the site and the number of
+wires of a link stay the same, its wires stay on their devices if the same devices
+get the wires that remain after the whole rounds. It is not enough that the link
+uses the same devices: with four wires on three devices it always uses all three,
+but its wires move if another device gets the fourth. If no wire remains, the first
+one follows the wires of the links before it and can move with them.
 
 The step looks at each site by itself and only at how its devices are nested. It
 does not see cables, places or power that parts of a site share, nor which part the
