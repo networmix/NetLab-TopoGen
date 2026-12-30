@@ -760,17 +760,17 @@ the wire capacity in decimal arithmetic. The refusal names the link and its
 budget.
 
 These wires are spread over the parts of a site, so that the loss of one part
-takes as few wires of a link as possible. A part is a device or a record that
-holds devices, such as a rack or a hall. Such a record can fail as a whole, and
-all its devices fail with it. A link takes its wires one at a time, and the next
-one always goes to a part that the link does not touch yet: first to another hall,
-then to another rack, then to another device. If several parts qualify, it goes to
-the one with the most places left. A link with more wires than the site has edge
-devices first gives each device the same number, and only the rest is chosen.
+leaves other wires of the link. A part is a device or a record that holds devices,
+such as a rack or a hall. Such a record can fail as a whole, and all its devices
+fail with it. A link takes its wires one at a time. The next one goes to the hall
+in which the link has the fewest wires so far, there to the rack with the fewest,
+and there to a device without one. Among equal parts it goes to the one with the
+most places left. A full part gets no more: no device takes a second wire of a link
+before every edge device of the site has one.
 
-For example, a site has a rack `a` with one router and a rack `b` with three. Four
-links of two wires each end in both racks, and if `b` fails, every link keeps one
-wire. The router in `a` then has four wires, and those in `b` have two, one and one.
+For example, a site has a rack `a` with two routers and a rack `b` with four. A link
+of four wires has two in each rack, and one of five wires has two in `a` and three
+in `b`. If `a` had only one router, every link of two or more wires would end on it.
 A small rack thus needs more ports for each router, and its routers carry a larger
 share of the traffic. If the devices do not fail together, for example because the
 records only tell old routers from new ones, write them beside each other in the
@@ -782,11 +782,20 @@ blueprints](#site-blueprints).
 To compare the places that are left, the step gives every device the same number of
 places, the smallest with which it can spread the wires of all links in this way.
 The first link thus leaves the only router of a small rack to a later one that
-needs it. The step does not try all wirings, so in rare cases another one would
-spread the wires as well with a few ports fewer on the fullest device. How many
-ports a platform has is known only to [`equipment`](#equip-a-wired-network) and
-`ports`. If they do not suffice, these steps name the device, the ports that it
-needs and those that it has.
+needs it. The step does not try all wirings, so in rare cases another one with equal
+shares needs fewer ports on the fullest device. How many ports a platform has is
+known only to [`equipment`](#equip-a-wired-network) and `ports`. If they do not
+suffice, these steps name the device, the ports that it needs and has, and the
+links that use them. You can then [move the end of a wire](#move-the-end-of-a-wire).
+
+A change of the network can move wires that you did not touch. The step goes through
+the links in a fixed order, so a new link can change the devices of those after it.
+It can also change those before it if the devices now need more places. A new device
+can change all links of its site. As long as the devices of a site stay as they are,
+a link that keeps its set of devices also keeps every wire on its device. The
+exception is a link whose number of wires is a multiple of the number of edge
+devices: it has all devices, but its first wire follows the wires of the links
+before it.
 
 The step looks at each site by itself and only at how its devices are nested. It
 does not see cables, places or power that parts of a site share, nor which part the
@@ -800,6 +809,73 @@ link more wires.
 The order in which links are declared has no effect. The step handles them by
 the declaration order of their sites, and links between the same sites by
 kind, budget, metric in each direction, carrier and finally name.
+
+### Move the end of a wire
+
+If a device has too few ports and you want to keep its platform and the design, end
+one of its wires on another device. Add a [step of your own](#model-recipes) between
+`wiring` and `equipment` that rewrites this end. Every new run then repeats the
+change.
+
+Here the only router of rack `a` has one port, but two links need it. The step moves
+one wire of the link `P-T` to rack `b`. The model now fits, but this link loses both
+wires if `b` fails.
+
+```python
+from netlab_model import build_model, model_document
+from netlab_topogen import Step, equipment, run, wiring
+
+router = {"attrs": {"edge": True, "role": "core"}}
+two_racks = {
+    "a": {"nodes": {"r": router}},
+    "b": {"nodes": {"r": {"count": 3, **router}}},
+}
+racks = {
+    "components": {
+        "Box": {"attrs.ports": 1},
+        "ZR": {"attrs.capacity": 800},
+    },
+    "blueprints": {"two_racks": {"nodes": two_racks}},
+    "network": {
+        "nodes": {site: {"attrs.role": "pop"} for site in ("P", "S", "T")},
+        "links": {
+            f"P-{site}": {
+                "ends": ["P", site],
+                "capacity": 1600,
+                "attrs.kind": "inter_metro_corridor",
+            }
+            for site in ("S", "T")
+        },
+    },
+}
+
+
+def move_wire(model):
+    document = model_document(model)
+    wires = document["network"]["links"]["P-T"]["links"]
+    assert wires["w01"]["ends"][0] == "/P/a/r"
+    wires["w01"]["ends"][0] = "/P/b/r[3]"
+    return build_model(document)
+
+
+model, _ = run(
+    [
+        {"wiring": {"pop": "two_racks", "wire_capacity": 800}},
+        {"move_wire": {}},
+        {"equipment": {"platforms": {"core": "Box"}, "optics": {"core->core": "ZR"}}},
+    ],
+    steps={
+        "wiring": wiring,
+        "move_wire": Step(move_wire, reads=("network.links",), writes=("network.links",)),
+        "equipment": equipment,
+    },
+    start=build_model(racks),
+)
+```
+
+The first of the two `ends` of a wire is at the first end of its site link. Check
+the old value before you replace it, as above, because a change of the network can
+move the wire.
 
 ### Demands of data centres
 
@@ -878,8 +954,9 @@ the site. A wire end without optics contributes no sockets to this check.
 If you assign only platforms and no optics are installed, `equipment`
 cannot check port demand. Use the [ports step](#place-ports-and-line-cards)
 to check circuits and line card layouts. Both steps need a declared limit
-to detect a shortage. If the device runs out of sockets, choose a larger
-platform or wire the site with more devices.
+to detect a shortage. The refusal lists the links with ports on the device. Choose
+a larger platform, wire the site with more devices or [move the end of a
+wire](#move-the-end-of-a-wire).
 
 A wire with zero capacity in both directions gets no optics and adds no cost
 for them. If such a wire still has an optic once all rules of the model have

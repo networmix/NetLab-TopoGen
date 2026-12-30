@@ -1044,6 +1044,17 @@ def test_docs_wiring_example():
     exec(example, {})
 
 
+def test_docs_example_moves_the_end_of_a_wire():
+    page = Path(__file__).resolve().parents[2] / "docs" / "recipes.md"
+    section = page.read_text(encoding="utf-8").split("### Move the end of a wire", 1)[1]
+    example = section.split("```python\n", 1)[1].split("```", 1)[0]
+    exec(example, {})
+    without = example.replace('        {"move_wire": {}},\n', "")
+    assert without != example
+    with pytest.raises(ValueError, match="'P-S' 1, 'P-T' 1"):
+        exec(without, {})
+
+
 @pytest.mark.parametrize("rate", [0, -1, True, "800", float("inf"), float("nan")])
 def test_wire_capacity_must_be_finite_and_positive(rate):
     with pytest.raises(ValueError, match="wire_capacity"):
@@ -1250,8 +1261,34 @@ def test_wires_reach_halls_before_racks_and_racks_before_routers():
     assert {end.split("/")[0] for end in two} == {"hall[1]", "hall[2]"}
     assert len({end.rpartition("/")[0] for end in four}) == 4
     assert len(set(six)) == 6
-    assert {end.split("/")[0] for end in six[:2]} == {"hall[1]", "hall[2]"}
-    assert len({end.rpartition("/")[0] for end in six[:4]}) == 4
+    assert Counter(end.split("/")[0] for end in six) == {"hall[1]": 3, "hall[2]": 3}
+    racks = Counter(end.rpartition("/")[0] for end in six)
+    assert sorted(racks.values()) == [1, 1, 2, 2]
+
+
+def test_a_link_has_equal_shares_in_unequal_racks_while_they_have_room():
+    ((*four,), (*five,)) = _spread({"a": _routers(2), "b": _routers(4)}, [4, 5])
+    assert Counter(end[0] for end in four) == {"a": 2, "b": 2}
+    # The third router that a would need does not exist.
+    assert Counter(end[0] for end in five) == {"a": 2, "b": 3}
+    assert len(set(four)) == 4 and len(set(five)) == 5
+
+
+def test_a_link_keeps_its_wires_while_it_keeps_its_routers():
+    halls = {
+        "h": {"nodes": {"a": _routers(1), "b": _routers(2)}},
+        "i": {"nodes": {"a": _routers(1), "b": _routers(1)}},
+    }
+    counts = [1, 5, 3, 1, 5, 5, 5]
+    kept = 0
+    for more in range(1, 5):
+        before, after = _spread(halls, counts), _spread(halls, [*counts, more])
+        for old, new, count in zip(before, after, counts, strict=False):
+            # A link of whole rounds has every router and goes on where the last ended.
+            if count % 5 and set(old) == set(new):
+                assert old == new
+                kept += 1
+    assert kept
 
 
 def test_a_router_beside_a_rack_is_a_part_of_its_own():
@@ -1288,7 +1325,10 @@ def test_a_layout_that_fits_is_found_whatever_link_comes_first():
 
 
 def test_too_few_ports_in_a_small_rack_are_refused_with_the_numbers():
-    message = "'P/a/r\\[1\\]' needs 2 ports, but platform 'Box' has 1 available"
+    message = (
+        "'P/a/r\\[1\\]' needs 2 ports, but platform 'Box' has 1 available. "
+        "Links and their ports here: 'T0' 1, 'T1' 1"
+    )
     with pytest.raises(ValueError, match=message):
         _one_port({"a": _routers(1), "b": _routers(3)}, [2, 2])
 
@@ -1303,24 +1343,26 @@ def _random_part(rng, depth):
 
 
 @pytest.mark.parametrize("seed", range(12))
-def test_wires_of_random_sites_touch_as_many_parts_as_they_can(seed):
+def test_wires_of_random_sites_have_equal_shares_at_every_level(seed):
     rng = Random(seed)
     design = {f"y{i}": _random_part(rng, 2) for i in range(rng.randint(2, 4))}
     counts = [rng.randint(1, 12) for _ in range(rng.randint(2, 6))]
     ends = _spread(design, counts)
-    seen = sorted({end for link in _spread(design, [40]) for end in link})
-    levels = range(1, 1 + max(device.count("/") for device in seen) + 1)
+    seen = {end for link in _spread(design, [40]) for end in link}
     for count, link in zip(counts, ends, strict=True):
-        for level in levels:
-            # A device above this level is a part of its own there.
-            def part(end, level=level):
-                return "/".join(end.split("/")[:level])
-
-            for first in range(1, count + 1 if count < len(seen) else 1):
-                parts = {part(end) for end in link[:first]}
-                assert len(parts) == min(first, len({part(end) for end in seen}))
-        rounds = Counter(link)
-        assert max(rounds.values()) - min(rounds[end] for end in seen) <= 1
+        rounds = count // len(seen)
+        extra = {end for end, wires in Counter(link).items() if wires > rounds}
+        assert len(link) == count == rounds * len(seen) + len(extra)
+        paths = {end: ("P", *end.split("/")) for end in seen}
+        for above in {path[:k] for path in paths.values() for k in range(1, len(path))}:
+            size, share = Counter(), Counter()
+            for end, path in paths.items():
+                if path[: len(above)] == above:
+                    size[path[: len(above) + 1]] += 1
+                    share[path[: len(above) + 1]] += end in extra
+            # A part has fewer wires than its neighbour only if it is full.
+            most = max(share.values())
+            assert all(share[part] >= min(size[part], most - 1) for part in size)
 
 
 @pytest.mark.parametrize("seed", range(12))

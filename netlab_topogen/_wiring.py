@@ -1,10 +1,9 @@
 """Expand a sized site network into a model of devices and wires."""
 
-from collections import Counter, defaultdict
-from collections.abc import Iterable, Iterator, Mapping, Sequence
+from collections import defaultdict
+from collections.abc import Iterator, Mapping, Sequence
 from fractions import Fraction
 from importlib.resources import files
-from itertools import accumulate
 from math import isfinite
 from typing import cast
 
@@ -19,6 +18,7 @@ from netlab_model import (
 
 from ._numeric import decimal
 from ._recipe import Step, StepRecord, _same, _StepAnswer
+from ._site_ends import spread_wires
 from ._sites import _metro_places
 from ._sizing import _KINDS
 from ._split import split_capacity
@@ -207,69 +207,6 @@ def _rates(capacity: _Rates, ends: _Ends) -> tuple[Fraction, Fraction]:
     return rate, rate
 
 
-def _parts(devices: list[str]) -> list[list[str]]:
-    # The records that hold each device, from the top down, and the device itself. It
-    # stands for the missing levels too, so a device beside a rack counts as a rack.
-    paths = [
-        list(accumulate(device.split("/"), lambda above, name: f"{above}/{name}"))
-        for device in devices
-    ]
-    depth = max(map(len, paths))
-    return [path + path[-1:] * (depth - len(path)) for path in paths]
-
-
-def _spread(devices: list[str], counts: Iterable[int]) -> Iterator[list[str]]:
-    """The devices at one site for the wires of each link.
-
-    A link takes its wires one at a time. The next one goes to a part of the site
-    that the link does not touch yet, from the top level down. Among such parts it
-    goes to the one with the most places left.
-    """
-    counts = list(counts)
-    parts = _parts(devices)
-    size = Counter(part for path in parts for part in set(path))
-    # Whole rounds over the site need the same of every device, so only the wires
-    # beyond them compete for places.
-    places = -(-sum(count % len(devices) for count in counts) // len(devices))
-    while (chosen := _choose(parts, size, counts, places)) is None:
-        places += 1
-    return ([devices[i] for i in link] for link in chosen)
-
-
-def _choose(
-    parts: list[list[str]], size: Mapping[str, int], counts: list[int], places: int
-) -> list[list[int]] | None:
-    """The devices for each link, or None if one of them runs out of places."""
-    left = {part: count * places for part, count in size.items()}
-    chosen = []
-    for count in counts:
-        rounds, extra = divmod(count, len(parts))
-        touched = set(size) if rounds else set[str]()
-        # Beyond the extra wires, this is only the order of the whole rounds.
-        after = dict(left)
-        unused = list(range(len(parts)))
-        link = []
-        for wire in range(len(parts) if rounds else extra):
-            device = min(
-                unused,
-                key=lambda i: (
-                    [part in touched for part in parts[i]],
-                    [-after[part] for part in parts[i]],
-                ),
-            )
-            unused.remove(device)
-            link.append(device)
-            for part in set(parts[device]):
-                after[part] -= 1
-            touched.update(parts[device])
-            if wire + 1 == extra:
-                left = dict(after)
-                if min(left[parts[i][-1]] for i in link) < 0:
-                    return None
-        chosen.append(link * rounds + link[:extra])
-    return chosen
-
-
 def _node_order(nodes: _Records, prefix: str = "") -> Iterator[str]:
     for name, node in nodes.items():
         address = prefix + name
@@ -383,7 +320,7 @@ def _site_ends(
     for site, names in at.items():
         if not devices[site]:
             continue
-        spread = _spread(devices[site], [counts[name] for name in names])
+        spread = spread_wires(devices[site], [counts[name] for name in names])
         for name, group in zip(names, spread, strict=True):
             ends[name][site] = group
     return ends

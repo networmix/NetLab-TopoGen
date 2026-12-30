@@ -553,6 +553,22 @@ def _component_limit(declared: object, component: str, field: str) -> int | None
     )
 
 
+def _port_uses(
+    model: Model, occupied: Mapping[tuple[int, str], int | Fraction], device: str
+) -> str:
+    """The links with ports on this device, the ones with the most ports first."""
+    held_by = model.links.column("held_by")
+    uses: dict[str, Fraction] = defaultdict(Fraction)
+    for (row, node), count in occupied.items():
+        if node == device and count:
+            top = row
+            while (holder := cast(int, held_by.value_at(top))) != -1:
+                top = holder
+            uses[model.links.addresses[top]] += count
+    ranked = sorted(uses.items(), key=lambda use: (-use[1], use[0]))
+    return ", ".join(f"{name!r} {count}" for name, count in ranked)
+
+
 def _check_fit(
     model: Model,
     generated: Mapping[tuple[int, str], int],
@@ -594,9 +610,12 @@ def _check_fit(
             if slot_limit is not None:
                 limits.append(slot_limit * layouts[platform])
         if limits and count > (available := min(limits) * spec.count):
+            uses = _port_uses(model, occupied, device)
             raise ValueError(
                 f"device {device!r} needs {count} ports, but platform {platform!r} "
-                f"has {available} available. Choose a larger platform or wire more devices."
+                f"has {available} available. Links and their ports here: {uses}. Choose a "
+                "larger platform, wire more devices, or end a wire between sites on "
+                "another device."
             )
 
 

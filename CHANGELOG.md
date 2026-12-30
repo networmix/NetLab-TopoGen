@@ -38,14 +38,17 @@ NetLab-Model 0.5.0.
   `highway_processing.highway_classes` that no road of the archive has, such as
   `"S1100, S1200"` written as one name. Before, the class was ignored if another one had
   roads. Correct it or take it out of the list.
-- **Wires of a fixed capacity**: **BREAKING** `wiring` with `wire_capacity` spreads the
-  wires of a link over halls, racks and any other parts of a site before it returns to
-  one of them, also if they have different sizes. Before, both wires of a link could end
-  in the same hall, or in the larger of two racks, and one failure took the whole link.
-  Wires move only at sites of your own design with parts of different sizes or with
-  several levels, and a router in a small rack can need more ports. If your racks do not
-  fail as a whole, write their routers beside each other to share the wires evenly. See
+- **Wires of a fixed capacity**: **BREAKING** `wiring` with `wire_capacity` divides the
+  wires of a link equally over halls, then over the racks in them and any other parts of
+  a site, as far as their devices allow. Before, both wires of a link could end in the
+  same hall, or in the larger of two racks, and one failure took the whole link. Wires
+  move only at sites of your own design with parts of different sizes or with several
+  levels, and a router in a small rack can need more ports. If your racks do not fail as
+  a whole, write their routers beside each other to share the wires evenly. See
   [wires of a fixed capacity](docs/recipes.md#wires-of-a-fixed-capacity).
+- **Refusals for missing ports**: `equipment` and `ports` also name the links that use
+  the ports of the device. See how to
+  [move the end of a wire](docs/recipes.md#move-the-end-of-a-wire).
 - **Traffic recipes**. **BREAKING** In the `traffic` step, change `model: hose`
   to `model: random_hose` and rename the optional `hose` settings block to
   `random_hose`. Each sample draws one symmetric matrix. The same seed and
