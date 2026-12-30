@@ -46,11 +46,11 @@ available until its row says so.
 | CENSUS-JOIN | On an explicit length limit, join road segments that meet at a junction without coordinates and lie in the same metros. Keep corridor lengths, metro lengths and located places, and document which failure laws change. | CENSUS-METRO-MARKS | not needed | implemented | [Joining](geography.md#join-road-segments), [Census tests](../tests/netlab_topogen/test_census_geography.py) |
 | RECIPE-SITES | Generate PoPs and data centres with same-named physical site places inside their tagged metros. | RECIPE-GEOGRAPHY | not needed | implemented | [Sites recipe](recipes.md#generate-sites), [sites tests](../tests/netlab_topogen/test_sites.py) |
 | RECIPE-SITE-LINKS | Connect sites with stable names and positive recipe capacities. Derive integer metrics from metro cable arcs and corridor lengths. | RECIPE-SITES | not needed | implemented | [Site links recipe](recipes.md#connect-sites), [site links tests](../tests/netlab_topogen/test_site_links.py) |
-| RECIPE-TRAFFIC | Generate `uniform`, `gravity` or `random_hose` demand matrices in model units, or reuse a frozen matrix. `gravity` and `random_hose` support hard same-metro exclusion. With `pair_sets`, write one set of demands for each pair of data centres. | RECIPE-SITES | not needed | implemented | [Traffic recipe](recipes.md#generate-or-replay-traffic), [traffic tests](../tests/netlab_topogen/test_traffic.py) |
-| RECIPE-SIZING | Provision plain site links from the selected traffic matrix before wiring. Without an explicit quantum, round fractional requirements up to a whole model unit. Divide the traffic of a city over its PoPs by ECMP or evenly (`split_over_pops`). Without a written choice, refuse a recipe whose routing divides the sized traffic differently from ECMP. | RECIPE-SITE-LINKS, RECIPE-TRAFFIC | not needed | implemented | [Sizing recipe](recipes.md#size-site-links-from-traffic), [sizing tests](../tests/netlab_topogen/test_sizing.py) |
+| RECIPE-TRAFFIC | Generate `uniform`, `gravity` or `random_hose` demand matrices in model units, or reuse a frozen matrix. `gravity` and `random_hose` support hard same-metro exclusion. With `pair_sets`, write the generated demands as one set for each pair of data centres with positive traffic. | RECIPE-SITES | not needed | implemented | [Traffic recipe](recipes.md#generate-or-replay-traffic), [traffic tests](../tests/netlab_topogen/test_traffic.py) |
+| RECIPE-SIZING | Provision plain site links from the selected traffic matrix before wiring. Without an explicit quantum, round fractional requirements up to a whole model unit. Divide the traffic by ECMP, or first evenly over the PoPs of the source city that have a shortest route between cities (`split_over_pops`). Require a written choice if a domain that carries the sized traffic has meshes or a routing other than Open/R and ECMP over all shortest paths, or if the domains divide this traffic in another way than sizing assumed. | RECIPE-SITE-LINKS, RECIPE-TRAFFIC | not needed | implemented | [Sizing recipe](recipes.md#size-site-links-from-traffic), [sizing tests](../tests/netlab_topogen/test_sizing.py) |
 | RECIPE-AUGMENT | Multiply the capacity of chosen links after sizing and before wiring, keeping their route and metric. Record each raised link with its capacity before and after. | RECIPE-SIZING | not needed | implemented | [Augment recipe](recipes.md#raise-the-capacity-of-chosen-links), [augment tests](../tests/netlab_topogen/test_augment.py) |
 | SITE-BLUEPRINTS | Package the `single_router`, `clos_l16_s4`, `dragonfly_a3_h2_g7`, `dragonfly_custom_g4` and `dc_region` blueprints as a NetLab-Model library. | – | not needed | implemented | [Site blueprints](recipes.md#site-blueprints), [tests](../tests/netlab_topogen/test_site_blueprints.py) |
-| RECIPE-WIRING | Apply PoP and data-centre designs, pair edge devices and preserve each site link's budget exactly in both directions. Leave `units.resolution` as the model states it: NetGraph refuses a positive wire capacity below a fixed resolution. | RECIPE-SIZING, WIRE-SPLIT, SITE-BLUEPRINTS | not needed | implemented | [Wiring recipe](recipes.md#wire-a-sized-site-network), [wiring tests](../tests/netlab_topogen/test_wiring.py) |
+| RECIPE-WIRING | Apply PoP and data-centre designs, pair edge devices and preserve each site link's budget exactly in both directions. Leave `units.resolution` as the model states it: NetGraph refuses a positive capacity below a fixed resolution, also what a circuit cut leaves of a wire. | RECIPE-SIZING, WIRE-SPLIT, SITE-BLUEPRINTS | not needed | implemented | [Wiring recipe](recipes.md#wire-a-sized-site-network), [resolution](recipes.md#model-recipes), [wiring tests](../tests/netlab_topogen/test_wiring.py) |
 | RECIPE-EQUIPMENT | Assign platforms by role and fit both ends of each site wire from the component library. Replace the optics of a site design by role pair and count them again. Accept one table for several designs. | RECIPE-WIRING | not needed | implemented | [Equipment recipe](recipes.md#equip-a-wired-network), [equipment tests](../tests/netlab_topogen/test_equipment.py) |
 
 ## Deferred
@@ -64,12 +64,12 @@ Not scheduled. One entry per item: what it is, and why it is not scheduled or wh
   the default `headroom`, the route takes one of them, and 65 of 100 arrive. A third value would size each link for
   the route that the solver selects, so the choice among equal routes must follow the same rule in both. Worth doing
   once a user sizes a network with such routing.
-- **Tier of each generated device**: write `attrs.tier` beside the `attrs.role` that the generated devices already
-  have (`netlab_topogen/site_blueprints.yml`). NetLab's attribute convention defines it as an integer of at least 1,
-  with tier 1 at the top, and its topology views return the value. No generated model declares one. In `clos_l16_s4`
-  the spines would be tier 1 and the leaves tier 2. The dragonfly designs also give their routers the role `leaf` but
-  have no tiers, so the tier cannot follow from the role. Worth doing once a drawing or a report orders devices by
-  tier; NetLab's page does not read the value yet.
+- **Tier of each generated device**: write `attrs.tier` beside the `attrs.role` that the packaged designs already set
+  (`netlab_topogen/site_blueprints.yml`). NetLab's attribute convention defines it as an integer of at least 1, with
+  tier 1 at the top, and its topology views return the value that a model declares. None of the packaged designs
+  declares one. In `clos_l16_s4` the spines would be tier 1 and the leaves tier 2. The dragonfly designs also give
+  their routers the role `leaf` but have no tiers, so the tier cannot follow from the role. Worth doing once a drawing
+  or a report orders devices by tier; NetLab's page does not read the value yet.
 - **Device groups of unequal size**: a user wants every site link to survive the loss of one device group. Wiring
   promises to visit every group before repeating one only for equal groups ([wires of a fixed
   capacity](recipes.md#wires-of-a-fixed-capacity)). With groups of one and three devices the cycle is `a[1], b[1],
@@ -85,15 +85,18 @@ Not scheduled. One entry per item: what it is, and why it is not scheduled or wh
   minimum. Today an entry has exactly `match` and `factor`, and the capacity that the factor multiplies is known only
   after `sizing`. An amount for a whole corridor first needs a rule that divides it among the corridor's links. Worth
   doing once a study states its upgrades as capacities instead of multiples.
-- **Cities away from the main road network**: `geography_from_census` builds the 57 largest US cities from the
-  archives that the [documentation names](geography.md#download-the-geographic-data), but refuses 60. The 58th is
-  McAllen, TX, 180 km from the largest connected road network, and `validation.max_metro_highway_distance` allows 10
-  km. A road passes 6 km from the city, but in a separate piece of 74 km: the archive has only primary roads (class
-  `S1100`), they form 850 pieces, and the step keeps the largest (`_keep_largest_road_piece` in
-  `netlab_topogen/_integrated_graph.py`). A limit of 200 km builds all 60 cities, with a straight access fibre of 180
-  km to McAllen that no cut of a road segment takes down. No setting leaves a city out. Two changes would help: a list
-  of cities to skip, or a second road archive whose secondary roads (`S1200`) could join the pieces. Worth doing once
-  a study needs more than 57 cities.
+- **Cities away from the main road network**: with the archives that the [documentation
+  names](geography.md#download-the-geographic-data) and no overrides, `geography_from_census` builds the 57 US urban
+  areas with the most land, but refuses 60. The 58th is McAllen, TX, 180 km from the largest connected road network,
+  and `validation.max_metro_highway_distance` allows 10 km. A road passes 6 km from the city, but in a separate piece
+  of 74 km: the archive has only primary roads (class `S1100`), they form 850 pieces, and the step keeps the largest
+  (`_keep_largest_road_piece` in `netlab_topogen/_integrated_graph.py`). A limit of 200 km builds all 60, with a
+  straight access fibre of 180 km to McAllen that no cut of a road segment takes down. There is no list of cities to
+  skip. To get 60 cities without McAllen, name the 59th to the 61st, which are Dayton, Winston-Salem and Akron, in
+  `clustering.override_metro_clusters`. The step takes them first and fills the other 57 places by land area. Two
+  changes would help: a list of cities to skip, or a second road archive whose secondary roads (`S1200`) could join
+  the pieces; this is untested. Worth doing once a study needs McAllen on its real roads, or has to leave out cities
+  by name.
 - **Release instructions**: the repository does not say how a version reaches PyPI. By
   `.github/workflows/publish.yml`, a published GitHub release uploads the package to PyPI. A manual run uploads to
   Test PyPI if `test_pypi` is set, and otherwise only builds and checks the package. Worth writing down when someone
