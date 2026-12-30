@@ -57,7 +57,7 @@ def main() -> None:
         "--conus-boundary",
         required=True,
         type=Path,
-        help="Census ZIP archive of state boundaries, used to select the contiguous US",
+        help="Census ZIP archive of state boundaries, used to keep cities in the contiguous US",
     )
     generate.add_argument(
         "--settings", type=Path, help="YAML file with Census geography settings"

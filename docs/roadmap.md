@@ -71,9 +71,10 @@ Not scheduled. One entry per item: what it is, and why it is not scheduled or wh
   their routers the role `leaf` but have no tiers, so the tier cannot follow from the role. Worth doing once a drawing
   or a report orders devices by tier.
 - **Augmentation that keeps earlier wiring**: add the wires of an augmented link after `wiring`, so that every earlier
-  wire keeps its devices. Today `wiring` runs on the raised budgets. With `wire_capacity`, an earlier link can use more
-  places on the edge devices and change which devices have room for later links. Worth doing once users plan changes
-  to a network in service.
+  wire keeps its devices. Today `wiring` runs on the raised budgets, and with `wire_capacity` a larger budget can move
+  wires of other links to other devices of the same site. For example, a site with the design `clos_l16_s4` has three
+  links of two wires each. Doubling the first moves the second from leaves 3 and 4 to leaves 5 and 6, and the third
+  from leaves 5 and 6 to leaves 7 and 8. Worth doing once users plan changes to a network in service.
 - **Augmentation by an amount or to a minimum**: let an `augment` entry add a capacity or raise a link to a stated
   minimum. Today an entry has exactly `match` and `factor`, and the capacity that the factor multiplies is known only
   after `sizing`. An amount for a whole corridor first needs a rule that divides it among the corridor's links. Worth

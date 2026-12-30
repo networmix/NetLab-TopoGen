@@ -160,13 +160,13 @@ The step builds the network of corridors in four stages.
    moves to the nearest point of a grid whose spacing is
    `highway_processing.snap_precision` (default 0.01 km). Vertices on the same
    grid point merge, which joins the roads that meet there. A road edge is
-   measured as the straight line between two consecutive moved vertices. If the
-   resulting road network is in several pieces, the step keeps the one with the
-   most road length, counting each edge once. Between pieces of equal length it
-   keeps the one with the smallest vertex, comparing x and then y. Graph
-   validation warns of vertices whose degree exceeds
-   `validation.high_degree_warning` (20) and refuses the graph if any degree
-   exceeds `validation.max_degree_threshold` (1000).
+   measured as the straight line between two consecutive moved vertices. Graph
+   validation checks the whole road network. It warns of vertices whose degree
+   exceeds `validation.high_degree_warning` (20) and refuses the graph if any
+   degree exceeds `validation.max_degree_threshold` (1000). If the resulting road
+   network is in several pieces, the step then keeps the one with the most
+   road length, counting each edge once. Between pieces of equal length it
+   keeps the one with the smallest vertex, comparing x and then y.
 2. **Cities.** The step takes the `clustering.metro_clusters` urban areas with
    the most land, 30 by default and at least 2. To leave certain areas out,
    list patterns in `clustering.exclude_metro_clusters`. To make sure that
@@ -196,7 +196,7 @@ The step builds the network of corridors in four stages.
 4. **Routes.** Each pair gets up to `corridors.k_paths` routes, one by
    default, and each route becomes a corridor. They are the shortest paths
    without repeated points, by the sum of the unrounded edge lengths with the
-   access fibres.
+   access fibres. The degree checks run again on the graph with the cities attached.
 
 The result is one connected network of corridors, and with three or more
 cities it stays connected when any one corridor is lost. This does not hold

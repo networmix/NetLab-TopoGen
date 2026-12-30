@@ -141,9 +141,10 @@ NetLab-Model 0.5.0.
 - **Optics inside sites**: `fabric_optics` in `equipment` replaces the optics of a
   site design by role pair, counts them for the capacity of the links and checks
   the ports. It resolves written endpoint addresses, such as `A` and `/A`,
-  including on links inside other links. A replacement keeps untouched
-  declarations where possible. If one variable supplies all the hardware of a
-  link, replacing either end writes the hardware for both ends into that link.
+  including on links inside other links. An end keeps its written optics if its
+  role pair is absent from the map or it already has the mapped optics. If one
+  variable supplies all the hardware of a link, replacing either end writes
+  the hardware for both ends into that link.
   See [optics inside a site](docs/recipes.md#optics-inside-a-site).
 - **Health and campaigns**: `add` accepts the sections `health` and `campaigns`.
 - **Recipes in Python**: `builtin_steps()` returns the built-in steps. `run` can
