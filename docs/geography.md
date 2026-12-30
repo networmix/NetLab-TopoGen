@@ -164,11 +164,14 @@ The step builds the network of corridors in four stages.
    areas are among them, list patterns in
    `clustering.override_metro_clusters`. Each is a regular expression, matched
    without regard to case, and selects the largest area whose name it matches.
-   The patterns must select different areas. Each city gets a straight access
-   fibre to the nearest vertex of the road network. The step refuses a city
-   farther from it than `validation.max_metro_highway_distance` (default 10
-   km), a city with two equally near vertices, and two cities with the same
-   nearest vertex.
+   The patterns must select different areas. Patterns in
+   `clustering.exclude_metro_clusters` leave out every area whose name they
+   match, and the next largest take their places. Each city gets a straight
+   access fibre to the nearest vertex of the road network. The step refuses a
+   city farther from it than `validation.max_metro_highway_distance` (default
+   10 km), a city with two equally near vertices, and two cities with the same
+   nearest vertex. See [cities without a connected
+   road](#cities-without-a-connected-road).
 3. **Pairs.** Each city proposes the `corridors.k_nearest` (default 3) cities
    nearest to it in a straight line. `corridors.max_edge` limits the
    straight-line distance of a proposed pair and
@@ -202,6 +205,35 @@ that met on the finer one. It changes the measurements as well: the same road
 can become longer or shorter, and a city can get another access vertex. If a
 city exceeds the access limit, look at the distance in the error before you
 increase `validation.max_metro_highway_distance`.
+
+### Cities without a connected road
+
+The national file holds only primary roads (class `S1100`). Where a primary
+road ends and an ordinary highway goes on, the network is interrupted, and a
+city behind the gap is far from the piece that the step keeps. McAllen, TX, the
+58th largest area, has a primary road 6 km away, but the kept piece is 180 km
+away. Even over the pieces between them there are two gaps of about 75 km, and
+the file does not say which roads fill them. A map of 60 cities is therefore
+refused. The error names every such city, its distance and the nearest road. You
+can go on in three ways:
+
+- Leave the city out. The 61st largest area then takes the last place:
+
+  ```yaml
+  clustering:
+    metro_clusters: 60
+    exclude_metro_clusters: ['^McAllen, TX$']
+  ```
+
+  `clustering.override_metro_clusters` works the other way round and names the
+  cities that the map must have.
+- Raise `validation.max_metro_highway_distance` above the distance in the error.
+  The city gets a straight access fibre of that length. It is not a highway
+  segment, so a failure law for segments never cuts it, and it is shorter than
+  any real road.
+- Give `tiger_roads` an archive that also has the secondary roads (class `S1200`)
+  of the region, in one layer with the primary ones. The step uses both classes
+  by default, and roads connect where their vertices meet on the grid.
 
 ### What the map contains
 

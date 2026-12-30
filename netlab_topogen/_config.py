@@ -94,5 +94,7 @@ class ClusteringConfig:
     override_metro_clusters: list[str] = field(
         default_factory=list
     )  # Metro names/patterns to force include regardless of size ranking
+    # Patterns of names that take no place. The next largest areas move up.
+    exclude_metro_clusters: list[str] = field(default_factory=list)
     coordinate_precision: int = 1  # Decimal places for coordinate rounding
     area_precision: int = 2  # Decimal places for area/radius rounding

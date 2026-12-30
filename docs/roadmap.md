@@ -85,18 +85,6 @@ Not scheduled. One entry per item: what it is, and why it is not scheduled or wh
   minimum. Today an entry has exactly `match` and `factor`, and the capacity that the factor multiplies is known only
   after `sizing`. An amount for a whole corridor first needs a rule that divides it among the corridor's links. Worth
   doing once a study states its upgrades as capacities instead of multiples.
-- **Cities away from the main road network**: with the archives that the [documentation
-  names](geography.md#download-the-geographic-data) and no overrides, `geography_from_census` builds the 57 US urban
-  areas with the most land, but refuses 60. The 58th is McAllen, TX, 180 km from the largest connected road network,
-  and `validation.max_metro_highway_distance` allows 10 km. A road passes 6 km from the city, but in a separate piece
-  of 74 km: the archive has only primary roads (class `S1100`), they form 850 pieces, and the step keeps the largest
-  (`_keep_largest_road_piece` in `netlab_topogen/_integrated_graph.py`). A limit of 200 km builds all 60, with a
-  straight access fibre of 180 km to McAllen that no cut of a road segment takes down. There is no list of cities to
-  skip. To get 60 cities without McAllen, name the 59th to the 61st, which are Dayton, Winston-Salem and Akron, in
-  `clustering.override_metro_clusters`. The step takes them first and fills the other 57 places by land area. Two
-  changes would help: a list of cities to skip, or a second road archive whose secondary roads (`S1200`) could join
-  the pieces; this is untested. Worth doing once a study needs McAllen on its real roads, or has to leave out cities
-  by name.
 - **Release instructions**: the repository does not say how a version reaches PyPI. By
   `.github/workflows/publish.yml`, a published GitHub release uploads the package to PyPI. A manual run uploads to
   Test PyPI if `test_pypi` is set, and otherwise only builds and checks the package. Worth writing down when someone

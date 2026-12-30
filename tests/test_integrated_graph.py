@@ -33,7 +33,7 @@ def test_ambiguous_nearest_road_vertices_are_refused_in_either_order():
         graph = nx.Graph()
         graph.add_edge(*ends)
         with pytest.raises(ValueError) as error:
-            anchor_metros([metro], graph, ValidationConfig())
+            anchor_metros([metro], graph, ValidationConfig(), [])
         assert str(error.value) == (
             "Metro central (ID 0001) has equally near road vertices "
             "(-5.0, 0.0) and (5.0, 0.0)"

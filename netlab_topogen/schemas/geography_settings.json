@@ -31,6 +31,13 @@
             "type": "string"
           }
         },
+        "exclude_metro_clusters": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "Patterns of urban areas to leave out. The next largest areas take their places."
+        },
         "coordinate_precision": {
           "type": "integer",
           "minimum": 0

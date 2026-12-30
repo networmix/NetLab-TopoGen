@@ -6,6 +6,8 @@ The graph contains highway segments, metro anchors and registered corridor paths
 from __future__ import annotations
 
 import logging
+import re
+from math import ceil
 from typing import TYPE_CHECKING, cast
 
 import numpy as np
@@ -17,6 +19,8 @@ from netlab_topogen._metro_clusters import MetroCluster, load_metro_clusters
 from netlab_topogen._numeric import decimal
 
 if TYPE_CHECKING:
+    from fractions import Fraction
+
     import networkx as nx
 
     from netlab_topogen._config import (
@@ -98,8 +102,10 @@ def _contract_degree2_chains(
     return result
 
 
-def _keep_largest_road_piece(G: nx.Graph) -> None:
+def _keep_largest_road_piece(G: nx.Graph) -> list[tuple[float, float]]:
     """Remove every connected piece of G except the one with the most road length.
+
+    Returns the removed nodes.
 
     Each edge counts once, in whole millimeters, so the sums are exact and
     pieces whose edges add up to the same length tie. Among pieces of equal
@@ -114,14 +120,54 @@ def _keep_largest_road_piece(G: nx.Graph) -> None:
     for u, _, road_weight in G.edges(data="road_weight"):
         road_mm[piece_of[u]] += road_weight
     kept = min(range(len(pieces)), key=lambda i: (-road_mm[i], min(pieces[i])))
-    for index, piece in enumerate(pieces):
-        if index != kept:
-            G.remove_nodes_from(piece)
+    removed = [
+        node for index, piece in enumerate(pieces) if index != kept for node in piece
+    ]
+    G.remove_nodes_from(removed)
     logger.info(
         "Kept the largest of %d road pieces: %.1f of %.1f km",
         len(pieces),
         road_mm[kept] / 1_000_000,
         sum(road_mm) / 1_000_000,
+    )
+    return removed
+
+
+def _too_far(
+    metros: list[tuple[MetroCluster, float]],
+    limit: float | Fraction,
+    unconnected: list[tuple[float, float]],
+) -> str:
+    """Name the cities beyond the limit with their distances, and the ways to go on."""
+    from scipy.spatial import KDTree  # pyright: ignore[reportMissingTypeStubs]
+
+    def km(distance: float) -> str:
+        # Rounded up, so that the printed distance is enough as the new limit.
+        return f"{ceil(distance * 100) / 100:.10g} km"
+
+    other = KDTree(np.array(unconnected)) if unconnected else None
+    cities = []
+    for metro, distance in metros:
+        text = km(distance)
+        if other is not None:
+            road = float(other.query(metro.coordinates)[0]) / 1000
+            if road < distance:
+                text += f"; a road {km(road)} away is not connected to it"
+        cities.append(f"{metro.name_orig} ({text})")
+    patterns = [
+        "^" + re.sub(r"([\\.^$*+?{}\[\]|()])", r"\\\1", metro.name_orig) + "$"
+        for metro, _ in metros
+    ]
+    # Single quotes keep a backslash as it is, in YAML and in this message.
+    quoted = ", ".join("'" + pattern.replace("'", "''") + "'" for pattern in patterns)
+    return (
+        f"too far from the largest connected road network: {', '.join(cities)}. "
+        f"validation.max_metro_highway_distance allows {float(limit):.10g} km. "
+        f"Leave cities out with clustering.exclude_metro_clusters: [{quoted}], or "
+        "choose the cities with clustering.override_metro_clusters. To keep a city, "
+        "raise validation.max_metro_highway_distance (in the length unit of the "
+        "model), which gives it a straight access fibre of that length, or read a "
+        "road file that connects its roads"
     )
 
 
@@ -129,6 +175,7 @@ def anchor_metros(
     metros: list[MetroCluster],
     highway_graph: nx.Graph,
     validation_config: ValidationConfig,
+    unconnected: list[tuple[float, float]],
 ) -> dict[str, tuple[float, float]]:
     """Find the nearest node of the kept road network for each metro cluster.
 
@@ -136,6 +183,7 @@ def anchor_metros(
         metros: List of metro clusters to anchor.
         highway_graph: Connected highway graph with (x, y) tuple node keys.
         validation_config: Validation configuration containing max distance.
+        unconnected: Road nodes outside that network, to explain a refusal.
 
     Returns:
         Dict mapping metro_id to nearest highway node (x, y) tuple.
@@ -160,6 +208,8 @@ def anchor_metros(
 
     anchors = {}
     metro_distances = []
+    far = []
+    limit = validation_config.max_metro_highway_distance
 
     for metro in metros:
         distances, indices = cast(
@@ -177,27 +227,9 @@ def anchor_metros(
         distance_km = distance / 1000.0
         metro_distances.append((metro.name, distance_km))
 
-        limit = validation_config.max_metro_highway_distance
         if decimal(distance_km) > decimal(limit):
-            logger.error(
-                f"Metro anchoring failed for {metro.name} (ID {metro.metro_id}): "
-                f"Metro coordinates: {metro.coordinates}, "
-                f"Nearest highway node: ({nearest_node[0]:.0f}, {nearest_node[1]:.0f}), "
-                f"Distance: {distance_km:.1f}km (max: {float(limit)}km)"
-            )
-
-            sorted_distances = sorted(metro_distances, key=lambda x: x[1])
-            logger.info("Metro-highway distances so far:")
-            for name, dist in sorted_distances[:10]:
-                logger.info(f"  {name}: {dist:.1f}km")
-            if len(sorted_distances) > 10:
-                logger.info(f"  ... and {len(sorted_distances) - 10} more metros")
-
-            raise ValueError(
-                f"Metro {metro.name} (ID {metro.metro_id}) is {distance_km:.1f}km "
-                "from the nearest node of the largest connected road network "
-                f"(max: {float(limit)}km)"
-            )
+            far.append((metro, distance_km))
+            continue
 
         anchors[metro.metro_id] = nearest_node
 
@@ -205,6 +237,9 @@ def anchor_metros(
             f"Anchored metro {metro.name} ({metro.metro_id}) to highway node {nearest_node} "
             f"at {distance_km:.2f}km"
         )
+
+    if far:
+        raise ValueError(_too_far(far, limit, unconnected))
 
     anchored: dict[tuple[float, float], MetroCluster] = {}
     for metro in sorted(metros, key=lambda metro: metro.metro_id):
@@ -264,8 +299,8 @@ def _build_corridor_routes(
         f"Built highway graph: {len(highway_graph.nodes):,} nodes, {len(highway_graph.edges):,} edges"
     )
 
-    _keep_largest_road_piece(highway_graph)
-    anchors = anchor_metros(metros, highway_graph, validation)
+    unconnected = _keep_largest_road_piece(highway_graph)
+    anchors = anchor_metros(metros, highway_graph, validation, unconnected)
 
     logger.info("Contracting highway graph")
     # Protect metro anchor nodes from being removed during contraction

@@ -348,3 +348,77 @@ def test_unmatched_override_does_not_fall_back_to_largest(tmp_path, monkeypatch)
             ClusteringConfig(metro_clusters=1, override_metro_clusters=["Typo"]),
             BOUNDARY,
         )
+
+
+@pytest.fixture
+def read_areas(tmp_path, monkeypatch):
+    """Load the named areas, the first with the most land."""
+    path = tmp_path / "metros.zip"
+    path.touch()
+
+    def load(names, **clustering):
+        count = len(names)
+        frame = gpd.GeoDataFrame(
+            {
+                "NAME20": names,
+                "UACE20": [str(i) for i in range(count)],
+                "ALAND20": [1000 * (count - i) for i in range(count)],
+            },
+            geometry=[box(-100 + i, 40, -99.5 + i, 41) for i in range(count)],
+            crs="EPSG:4326",
+        )
+        monkeypatch.setattr(gpd, "read_file", lambda *a, **kw: frame)
+        clusters = load_metro_clusters(
+            path, "EPSG:5070", ClusteringConfig(**clustering), BOUNDARY
+        )
+        return [cluster.name_orig for cluster in clusters]
+
+    return load
+
+
+AREAS = ["Columbus, OH", "McAllen, TX", "Columbus, GA--AL", "Akron, OH"]
+
+
+@pytest.mark.parametrize(
+    ("exclude", "override", "chosen"),
+    [
+        ([], [], ["Columbus, OH", "McAllen, TX"]),
+        (["mcallen"], [], ["Columbus, OH", "Columbus, GA--AL"]),
+        (["Columbus"], [], ["McAllen, TX", "Akron, OH"]),
+        (["Columbus", "OH$"], [], ["McAllen, TX"]),
+        (["OH$"], ["Columbus"], ["Columbus, GA--AL", "McAllen, TX"]),
+    ],
+)
+def test_an_excluded_area_leaves_its_place_to_the_next(
+    read_areas, exclude, override, chosen
+):
+    for patterns in (exclude, exclude[::-1]):
+        assert chosen == read_areas(
+            AREAS,
+            metro_clusters=len(chosen),
+            exclude_metro_clusters=patterns,
+            override_metro_clusters=override,
+        )
+
+
+def test_exclusions_that_cannot_hold_are_refused(read_areas):
+    def refusal(**clustering):
+        with pytest.raises(ValueError) as error:
+            read_areas(AREAS, **clustering)
+        return str(error.value)
+
+    assert refusal(metro_clusters=2, exclude_metro_clusters=["Mcalen"]) == (
+        "exclude_metro_clusters: 'Mcalen' matches no urban area"
+    )
+    assert refusal(
+        metro_clusters=2,
+        exclude_metro_clusters=["McAllen"],
+        override_metro_clusters=["TX$"],
+    ) == (
+        "override_metro_clusters: 'TX$' matches only areas that "
+        "exclude_metro_clusters leaves out"
+    )
+    assert refusal(metro_clusters=3, exclude_metro_clusters=["OH$"]) == (
+        "Only 2 urban areas available in the contiguous states without the excluded "
+        "ones, but 3 requested"
+    )

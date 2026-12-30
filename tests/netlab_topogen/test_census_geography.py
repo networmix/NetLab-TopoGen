@@ -119,10 +119,11 @@ def supply(tmp_path, monkeypatch):
 def road_archives(tmp_path):
     """Write real archives: a 10 m square metro at each place, and the roads.
 
-    Coordinates are metres in the default projection.
+    Coordinates are metres in the default projection. Roads are primary, class S1100,
+    unless ``classes`` gives the class of each.
     """
 
-    def write(places, roads):
+    def write(places, roads, classes=None):
         points = [*places.values(), *(point for road in roads for point in road)]
         xs, ys = zip(*points, strict=True)
         layers = {
@@ -136,7 +137,7 @@ def road_archives(tmp_path):
                 crs=5070,
             ),
             "tiger_roads": gpd.GeoDataFrame(
-                {"MTFCC": ["S1100"] * len(roads)},
+                {"MTFCC": classes or ["S1100"] * len(roads)},
                 geometry=[LineString(road) for road in roads],
                 crs=5070,
             ),
@@ -834,9 +835,9 @@ def test_census_refuses_a_metro_far_from_the_kept_roads(supply):
     roads = [*RING, ((100000.0, 0.0), (101000.0, 0.0), 1)]
     with pytest.raises(ValueError) as error:
         generate(supply(places, roads))
-    assert str(error.value) == (
-        "Metro island (ID 3) is 98.0km from the nearest node of the largest "
-        "connected road network (max: 10.0km)"
+    assert str(error.value).startswith(
+        "too far from the largest connected road network: island (98 km; a road "
+        "0 km away is not connected to it). "
     )
     physical = generated_physical(
         supply(places, roads),
@@ -847,6 +848,54 @@ def test_census_refuses_a_metro_far_from_the_kept_roads(supply):
     )
     assert outer["length"] == 97 and "metros" not in outer["attrs"]
     assert inner["length"] == 1 and "metro-island-3" in inner["ends"]
+    assert sum("segments" in row for row in physical.values()) == 3
+
+
+def test_census_says_how_to_go_on_without_the_far_cities(road_archives):
+    # C stands on a road of its own. D has no road that is nearer than that one.
+    archives = road_archives(
+        {"A": (0, 0), "B": (1000, 0), "C": (10000, 0), "D (E.)": (20000, 0)},
+        [[(0, 0), (1000, 0)], [(10000, 0), (10500, 0)]],
+    )
+    near = {"validation": {"max_metro_highway_distance": 1}}
+    far = {"clustering": {"metro_clusters": 4}} | near
+    with pytest.raises(ValueError) as error:
+        generate(archives, settings=far)
+    assert str(error.value) == (
+        "too far from the largest connected road network: C (9 km; a road 0 km "
+        "away is not connected to it), D (E.) (19 km; a road 9.5 km away is not "
+        "connected to it). validation.max_metro_highway_distance allows 1 km. "
+        "Leave cities out with clustering.exclude_metro_clusters: "
+        r"['^C$', '^D \(E\.\)$'], or choose the cities with "
+        "clustering.override_metro_clusters. To keep a city, raise "
+        "validation.max_metro_highway_distance (in the length unit of the model), "
+        "which gives it a straight access fibre of that length, or read a road file "
+        "that connects its roads"
+    )
+    # The patterns of the message work as they stand.
+    without = {
+        "clustering": {
+            "metro_clusters": 2,
+            "exclude_metro_clusters": ["^C$", r"^D \(E\.\)$"],
+        }
+    }
+    physical = generated_physical(archives, settings=without)
+    metros = [n for n, r in physical.items() if r.get("attrs", {}).get("radius")]
+    assert metros == ["metro-a-A", "metro-b-B"]
+
+
+def test_census_secondary_roads_connect_a_city(road_archives):
+    places = {"A": (0, 0), "B": (1000, 0), "C": (50000, 0)}
+    roads = [
+        [(0, 0), (1000, 0)],
+        [(49000, 0), (50000, 0)],
+        [(1000, 0), (49000, 0)],
+    ]
+    settings = {"clustering": {"metro_clusters": 3}}
+    with pytest.raises(ValueError, match="too far from the largest"):
+        generate(road_archives(places, roads[:2]), settings=settings)
+    archives = road_archives(places, roads, ["S1100", "S1100", "S1200"])
+    physical = generated_physical(archives, settings=settings)
     assert sum("segments" in row for row in physical.values()) == 3
 
 
@@ -959,7 +1008,8 @@ def test_census_metro_highway_limit_binds_in_model_units(
     start = {"units": {"length": length_unit}}
     settings = {"clustering": {"metro_clusters": 2}}
     with pytest.raises(
-        ValueError, match=r"Metro a \(ID A\).*nearest node.*max: 0\.03km"
+        ValueError,
+        match=r"A \(0\.04 km\)\..*max_metro_highway_distance allows 0\.03 km",
     ):
         generate(
             archives,
@@ -1021,7 +1071,7 @@ def test_census_kept_roads_do_not_depend_on_road_vertices(road_archives, east, k
             0.02,
         ]
     else:
-        with pytest.raises(ValueError, match="km from the nearest node of the largest"):
+        with pytest.raises(ValueError, match="too far from the largest connected road"):
             generate(archives, settings=settings)
 
 

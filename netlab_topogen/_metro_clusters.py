@@ -1,6 +1,6 @@
 """Select Census urban areas and represent them as points with circular radii.
 
-Selection uses land area and explicit overrides. Points come from polygon
+Selection uses land area, explicit overrides and exclusions. Points come from polygon
 interiors; radii come from land area and are capped by config.
 """
 
@@ -97,11 +97,6 @@ def load_metro_clusters(
             f"Coordinate bounds after reprojection: X: [{bounds[0]:.0f}, {bounds[2]:.0f}], Y: [{bounds[1]:.0f}, {bounds[3]:.0f}]"
         )
 
-    if len(gdf) < k:
-        raise ValueError(
-            f"Only {len(gdf)} urban areas available after CONUS filtering, but {k} requested"
-        )
-
     required_cols = {"UACE20", "NAME20", "ALAND20"}
     if missing := required_cols - set(gdf.columns):
         raise ValueError(f"Missing required columns in UAC data: {sorted(missing)}")
@@ -109,10 +104,34 @@ def load_metro_clusters(
     gdf["ALAND20"] = pd.to_numeric(gdf["ALAND20"], errors="raise")
     if not np.isfinite(gdf["ALAND20"]).all() or (gdf["ALAND20"] < 0).any():
         raise ValueError("UAC land areas must be finite and non-negative")
+
+    def matching(pattern: str) -> pd.Series:
+        return gdf["NAME20"].str.contains(pattern, case=False, na=False)
+
+    excluded = pd.Series(False, index=gdf.index)
+    for pattern in clustering_config.exclude_metro_clusters:
+        matches = matching(pattern)
+        if not matches.any():
+            raise ValueError(
+                f"exclude_metro_clusters: {pattern!r} matches no urban area"
+            )
+        excluded |= matches
+    if (remaining := int((~excluded).sum())) < k:
+        without = " without the excluded ones" if excluded.any() else ""
+        raise ValueError(
+            f"Only {remaining} urban areas available in the contiguous states{without}, "
+            f"but {k} requested"
+        )
     selected = []
     for pattern in clustering_config.override_metro_clusters:
-        matches = gdf[gdf["NAME20"].str.contains(pattern, case=False, na=False)]
+        found = matching(pattern)
+        matches = gdf[found & ~excluded]
         if matches.empty:
+            if found.any():
+                raise ValueError(
+                    f"override_metro_clusters: {pattern!r} matches only areas that "
+                    "exclude_metro_clusters leaves out"
+                )
             raise ValueError(f"Override metro pattern '{pattern}' matched no metros")
         index = matches["ALAND20"].idxmax()
         if index in selected:
@@ -122,7 +141,7 @@ def load_metro_clusters(
         raise ValueError(
             f"Metro overrides select {len(selected)} areas, but only {k} requested"
         )
-    remainder = gdf.drop(selected).nlargest(k - len(selected), "ALAND20")
+    remainder = gdf[~excluded].drop(selected).nlargest(k - len(selected), "ALAND20")
     top_areas = gdf.loc[selected + remainder.index.tolist()].reset_index(drop=True)
     logger.info("Selected %d metros (%d overrides)", len(top_areas), len(selected))
 

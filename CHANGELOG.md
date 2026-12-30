@@ -101,6 +101,11 @@ NetLab-Model 0.5.0.
   of its road. Failure laws that depend on the number of segments change, and so do
   rules that select segments by their length. See [join road
   segments](docs/geography.md#join-road-segments).
+- **Cities to leave out**: `clustering.exclude_metro_clusters` of
+  `geography_from_census` leaves out the cities whose names match its patterns, and the
+  next largest take their places. If cities are too far from the road network, the error
+  now names all of them and says how to go on. Before, it named the first one. See
+  [cities without a connected road](docs/geography.md#cities-without-a-connected-road).
 - **Lists of links**: `read_links` reads a network from CSV, text or undirected GML and
   detects which of them it is. It names the line of an error and says which measurements
   are missing. It also groups nodes by the distance between their positions, so that
