@@ -81,11 +81,14 @@ def _filter_highway_classes(
     if written_classes and (
         unmatched := [name for name in written_classes if name not in present]
     ):
+        # A foreign archive can hold numbers here.
+        names = ", ".join(sorted(map(str, present)))
+        has = f"has the classes {names}" if present else "states no class"
         raise ValueError(
             "settings.highway_processing.highway_classes: "
             f"{', '.join(map(repr, unmatched))} "
             f"{'matches' if len(unmatched) == 1 else 'match'} no road in the "
-            f"archive, which has the classes {', '.join(sorted(present))}"
+            f"archive, which {has}"
         )
     original_count = len(gdf)
     logger.info(

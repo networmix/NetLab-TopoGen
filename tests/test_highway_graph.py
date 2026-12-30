@@ -216,6 +216,26 @@ class TestDataValidation:
         with pytest.raises(ValueError, match="No backbone highway segments found"):
             _filter_highway_classes(gdf, None)
 
+    @pytest.mark.parametrize(
+        ("codes", "said"),
+        [
+            ([1200, 1100], "has the classes 1100, 1200"),
+            (["S1630", 1100], "has the classes 1100, S1630"),
+            ([None, None], "states no class"),
+        ],
+    )
+    def test_a_class_without_roads_is_refused_whatever_the_column_holds(
+        self, codes, said
+    ):
+        line = LineString([(0.0, 0.0), (100.0, 0.0)])
+        gdf = self._create_test_gdf([line, line], codes)
+        with pytest.raises(ValueError) as error:
+            _filter_highway_classes(gdf, ["S1100"])
+        assert str(error.value) == (
+            "settings.highway_processing.highway_classes: 'S1100' matches no road in "
+            f"the archive, which {said}"
+        )
+
     def test_fix_geometries(self):
         from shapely.geometry import MultiLineString
 
