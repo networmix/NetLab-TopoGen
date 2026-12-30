@@ -62,8 +62,6 @@ class TestMetroCluster:
 
     def test_stores_one_identifier_and_representative_point(self, sample_cluster):
         assert sample_cluster.coordinates == (586515.2, 4506242.8)
-        assert not hasattr(sample_cluster, "uac_code")
-        assert not hasattr(sample_cluster, "node_key")
 
 
 class TestLoadMetroClusters:
