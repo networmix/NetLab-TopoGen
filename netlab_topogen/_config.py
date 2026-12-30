@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 from dataclasses import dataclass, field
 from fractions import Fraction
 from functools import lru_cache
@@ -98,3 +99,14 @@ class ClusteringConfig:
     exclude_metro_clusters: list[str] = field(default_factory=list)
     coordinate_precision: int = 1  # Decimal places for coordinate rounding
     area_precision: int = 2  # Decimal places for area/radius rounding
+
+    def __post_init__(self) -> None:
+        for name in ("override_metro_clusters", "exclude_metro_clusters"):
+            for pattern in getattr(self, name):
+                try:
+                    re.compile(pattern)
+                except re.error as error:
+                    raise ValueError(
+                        f"settings.clustering.{name}: {pattern!r} is not a regular "
+                        f"expression: {error}"
+                    ) from None

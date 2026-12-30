@@ -209,6 +209,7 @@ def anchor_metros(
     anchors = {}
     metro_distances = []
     far = []
+    tied = []
     limit = validation_config.max_metro_highway_distance
 
     for metro in metros:
@@ -218,17 +219,18 @@ def anchor_metros(
         )
         distance = float(distances[0])
         nearest_node = highway_nodes[indices[0]]
-        if distance == distances[1]:
-            a, b = sorted((nearest_node, highway_nodes[indices[1]]))
-            raise ValueError(
-                f"Metro {metro.name} (ID {metro.metro_id}) has equally near "
-                f"road vertices {a} and {b}"
-            )
         distance_km = distance / 1000.0
         metro_distances.append((metro.name, distance_km))
 
         if decimal(distance_km) > decimal(limit):
             far.append((metro, distance_km))
+            continue
+        if distance == distances[1]:
+            a, b = sorted((nearest_node, highway_nodes[indices[1]]))
+            tied.append(
+                f"Metro {metro.name} (ID {metro.metro_id}) has equally near "
+                f"road vertices {a} and {b}"
+            )
             continue
 
         anchors[metro.metro_id] = nearest_node
@@ -240,6 +242,8 @@ def anchor_metros(
 
     if far:
         raise ValueError(_too_far(far, limit, unconnected))
+    if tied:
+        raise ValueError("; ".join(tied))
 
     anchored: dict[tuple[float, float], MetroCluster] = {}
     for metro in sorted(metros, key=lambda metro: metro.metro_id):

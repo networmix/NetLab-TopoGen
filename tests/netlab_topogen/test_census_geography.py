@@ -599,6 +599,16 @@ def test_census_document_bytes_ignore_discovery_order(fork_archives, monkeypatch
             {"highway_processing": {"snap_precision_m": 10}},
             r"settings.highway_processing: Additional properties.*snap_precision_m",
         ),
+        (
+            {"clustering": {"exclude_metro_clusters": ["Pine", "["]}},
+            r"settings.clustering.exclude_metro_clusters: '\[' is not a regular "
+            r"expression: unterminated character set at position 0",
+        ),
+        (
+            {"clustering": {"override_metro_clusters": ["(Pine"]}},
+            r"settings.clustering.override_metro_clusters: '\(Pine' is not a regular "
+            r"expression: missing \), unterminated subpattern at position 0",
+        ),
     ],
 )
 def test_census_refuses_invalid_settings_before_processing(

@@ -160,18 +160,21 @@ The step builds the network of corridors in four stages.
    pieces of equal length it keeps the one with the smallest vertex, comparing
    x and then y.
 2. **Cities.** The step takes the `clustering.metro_clusters` urban areas with
-   the most land, 30 by default and at least 2. To make sure that certain
-   areas are among them, list patterns in
-   `clustering.override_metro_clusters`. Each is a regular expression, matched
-   without regard to case, and selects the largest area whose name it matches.
-   The patterns must select different areas. Patterns in
-   `clustering.exclude_metro_clusters` leave out every area whose name they
-   match, and the next largest take their places. Each city gets a straight
-   access fibre to the nearest vertex of the road network. The step refuses a
-   city farther from it than `validation.max_metro_highway_distance` (default
-   10 km), a city with two equally near vertices, and two cities with the same
-   nearest vertex. See [cities without a connected
-   road](#cities-without-a-connected-road).
+   the most land, 30 by default and at least 2. To leave certain areas out,
+   list patterns in `clustering.exclude_metro_clusters`. To make sure that
+   certain areas are on the map, list patterns in
+   `clustering.override_metro_clusters`. Both lists use regular expressions,
+   matched without regard to case. Exclusions remove all their matches first.
+   Each override then selects the largest remaining area that it matches, and
+   the overrides must select different areas. The areas with the most land take
+   the places that are left. If a pattern matches no area, an override matches
+   only excluded ones, or too few areas remain, the step refuses the settings.
+
+   Each city gets a straight access fibre to the nearest vertex of the road
+   network. The step refuses a city farther from it than
+   `validation.max_metro_highway_distance` (default 10 km), a city with two
+   equally near vertices, and two cities with the same nearest vertex. See
+   [cities without a connected road](#cities-without-a-connected-road).
 3. **Pairs.** Each city proposes the `corridors.k_nearest` (default 3) cities
    nearest to it in a straight line. `corridors.max_edge` limits the
    straight-line distance of a proposed pair and
@@ -214,8 +217,9 @@ city behind the gap is far from the piece that the step keeps. McAllen, TX, the
 58th largest area, has a primary road 6 km away, but the kept piece is 180 km
 away. Even over the pieces between them there are two gaps of about 75 km, and
 the file does not say which roads fill them. A map of 60 cities is therefore
-refused. The error names every such city, its distance and the nearest road. You
-can go on in three ways:
+refused. The error lists every such city with the distance to the nearest vertex
+of the kept network. It also gives the distance to a closer road vertex that is
+not connected to it, when there is one. You can go on in three ways:
 
 - Leave the city out. The 61st largest area then takes the last place:
 
@@ -225,12 +229,11 @@ can go on in three ways:
     exclude_metro_clusters: ['^McAllen, TX$']
   ```
 
-  `clustering.override_metro_clusters` works the other way round and names the
-  cities that the map must have.
+  You can also name the cities that the map must have, in
+  `clustering.override_metro_clusters`.
 - Raise `validation.max_metro_highway_distance` above the distance in the error.
-  The city gets a straight access fibre of that length. It is not a highway
-  segment, so a failure law for segments never cuts it, and it is shorter than
-  any real road.
+  The access fibre is a straight line to the chosen road vertex. A failure law
+  that selects highway segments leaves this fibre in service.
 - Give `tiger_roads` an archive that also has the secondary roads (class `S1200`)
   of the region, in one layer with the primary ones. The step uses both classes
   by default, and roads connect where their vertices meet on the grid.

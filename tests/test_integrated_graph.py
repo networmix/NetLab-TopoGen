@@ -40,6 +40,27 @@ def test_ambiguous_nearest_road_vertices_are_refused_in_either_order():
         )
 
 
+@pytest.mark.parametrize("order", [1, -1])
+def test_equally_near_vertices_do_not_hide_the_far_cities(order):
+    # Each city halfway between the two vertices has both at the same distance.
+    graph = nx.Graph()
+    graph.add_edge((0.0, 0.0), (4000.0, 0.0))
+    near = MetroCluster("1", "near", "Near", (2000.0, 0.0), 1)
+    tied = MetroCluster("2", "tied", "Tied", (2000.0, 20000.0), 1)
+    far = MetroCluster("3", "far", "Far", (26000.0, 0.0), 1)
+    with pytest.raises(ValueError) as error:
+        anchor_metros([near, tied, far][::order], graph, ValidationConfig(), [])
+    cities = ["Tied (20.1 km)", "Far (22 km)"][::order]
+    patterns = ["'^Tied$'", "'^Far$'"][::order]
+    message = str(error.value)
+    assert message.startswith(
+        f"too far from the largest connected road network: {', '.join(cities)}. "
+    )
+    assert f"exclude_metro_clusters: [{', '.join(patterns)}]" in message
+    with pytest.raises(ValueError, match="Metro near .* equally near road vertices"):
+        anchor_metros([near], graph, ValidationConfig(), [])
+
+
 def add_road(G, u, v, km):
     """Add a road edge with both lengths, as the snapped-edge constructor does."""
     G.add_edge(u, v, length=km, road_weight=round(km * 1_000_000))
