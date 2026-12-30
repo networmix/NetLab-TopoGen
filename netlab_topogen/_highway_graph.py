@@ -22,6 +22,9 @@ if TYPE_CHECKING:
 
 logger = logging.getLogger(__name__)
 
+# Primary and secondary roads. The national file of primary roads has no S1200.
+_DEFAULT_CLASSES = ["S1100", "S1200"]
+
 
 def _load_and_validate_tiger_data(tiger_zip: Path, target_crs: str) -> gpd.GeoDataFrame:
     """Read TIGER roads in WGS84 or NAD83 and project to ``target_crs``.
@@ -65,11 +68,25 @@ def _load_and_validate_tiger_data(tiger_zip: Path, target_crs: str) -> gpd.GeoDa
 
 
 def _filter_highway_classes(
-    gdf: gpd.GeoDataFrame, highway_classes: list[str]
+    gdf: gpd.GeoDataFrame, written_classes: list[str] | None
 ) -> gpd.GeoDataFrame:
-    """Keep the configured MTFCC classes; raise ValueError if no rows remain."""
+    """Keep the written MTFCC classes, or primary and secondary roads.
+
+    Raise ValueError if a written class has no road or if no rows remain.
+    """
     import geopandas as gpd
 
+    highway_classes = _DEFAULT_CLASSES if written_classes is None else written_classes
+    present = set(gdf["MTFCC"].dropna())
+    if written_classes and (
+        unmatched := [name for name in written_classes if name not in present]
+    ):
+        raise ValueError(
+            "settings.highway_processing.highway_classes: "
+            f"{', '.join(map(repr, unmatched))} "
+            f"{'matches' if len(unmatched) == 1 else 'match'} no road in the "
+            f"archive, which has the classes {', '.join(sorted(present))}"
+        )
     original_count = len(gdf)
     logger.info(
         f"Filtering to backbone highway classes: {highway_classes} (from {original_count:,} total segments)"

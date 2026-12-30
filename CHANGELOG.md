@@ -34,6 +34,10 @@ NetLab-Model 0.5.0.
   of the map in `attrs.data_source`. In a map saved by an earlier version, generate it
   again or add the attribute yourself. See [Read a geography
   file](docs/geography.md#read-a-geography-file).
+- **Road classes**. **BREAKING** `geography_from_census` refuses a class in
+  `highway_processing.highway_classes` that no road of the archive has, such as
+  `"S1100, S1200"` written as one name. Before, the class was ignored if another one had
+  roads. Correct it or take it out of the list.
 - **Traffic recipes**. **BREAKING** In the `traffic` step, change `model: hose`
   to `model: random_hose` and rename the optional `hose` settings block to
   `random_hose`. Each sample draws one symmetric matrix. The same seed and

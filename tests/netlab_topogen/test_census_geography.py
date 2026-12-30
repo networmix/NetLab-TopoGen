@@ -909,6 +909,32 @@ def test_census_secondary_roads_connect_a_city(road_archives):
     assert sum("segments" in row for row in physical.values()) == 3
 
 
+def test_census_refuses_a_written_road_class_without_roads(road_archives):
+    places = {"A": (0, 0), "B": (1000, 0)}
+    roads = [[(0, 0), (1000, 0)], [(0, 0), (0, 500)]]
+    archives = road_archives(places, roads, ["S1100", "S1630"])
+
+    def settings(**roads):
+        return {"clustering": {"metro_clusters": 2}, "highway_processing": roads}
+
+    for classes, unmatched in (
+        (["S1100", "S1200"], "'S1200' matches"),
+        (["S1100", "S1100, S1200"], "'S1100, S1200' matches"),
+        (["s1100", "S1100", "x"], "'s1100', 'x' match"),
+        (["S1200"], "'S1200' matches"),
+    ):
+        with pytest.raises(ValueError) as error:
+            generate(archives, settings=settings(highway_classes=classes))
+        assert str(error.value) == (
+            f"settings.highway_processing.highway_classes: {unmatched} no road in "
+            "the archive, which has the classes S1100, S1630"
+        )
+    # Of the default classes, an archive of primary roads has only the first.
+    assert generated_physical(archives, settings=settings()) == generated_physical(
+        archives, settings=settings(highway_classes=["S1100"])
+    )
+
+
 def test_census_refuses_two_metros_on_one_anchor(supply):
     places = {
         "7": ("upper", (100.0, 100.0)),

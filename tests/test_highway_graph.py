@@ -214,7 +214,7 @@ class TestDataValidation:
         gdf = self._create_test_gdf(geometries, mtfcc_codes)
 
         with pytest.raises(ValueError, match="No backbone highway segments found"):
-            _filter_highway_classes(gdf, ["S1100", "S1200"])
+            _filter_highway_classes(gdf, None)
 
     def test_fix_geometries(self):
         from shapely.geometry import MultiLineString

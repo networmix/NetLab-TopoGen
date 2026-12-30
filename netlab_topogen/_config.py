@@ -55,9 +55,9 @@ class HighwayProcessingConfig:
     """Road class selection and coordinate snapping settings."""
 
     snap_precision: float | Fraction = 0.01
-    highway_classes: list[str] = field(
-        default_factory=lambda: ["S1100", "S1200"]
-    )  # TIGER highway classes to keep
+    # TIGER classes to keep. Every written class must have a road. None keeps
+    # primary and secondary roads, as far as the archive has them.
+    highway_classes: list[str] | None = None
 
 
 @dataclass(slots=True)

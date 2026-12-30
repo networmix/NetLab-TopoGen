@@ -151,14 +151,17 @@ written as integers: `1.0` and booleans are refused.
 
 The step builds the network of corridors in four stages.
 
-1. **Roads.** Each road vertex moves to the nearest point of a grid whose
-   spacing is `highway_processing.snap_precision` (default 0.01 km). Vertices
-   on the same grid point merge, which joins the roads that meet there. A road
-   edge is measured as the straight line between two consecutive moved
-   vertices. If the resulting road network is in several pieces, the step
-   keeps the one with the most road length, counting each edge once. Between
-   pieces of equal length it keeps the one with the smallest vertex, comparing
-   x and then y.
+1. **Roads.** The step keeps the primary and secondary roads of the archive,
+   classes `S1100` and `S1200`. To choose others, list their Census codes in
+   `highway_processing.highway_classes`. A code in your list that no road has
+   is refused, and the error lists the classes of the archive. Each road vertex
+   moves to the nearest point of a grid whose spacing is
+   `highway_processing.snap_precision` (default 0.01 km). Vertices on the same
+   grid point merge, which joins the roads that meet there. A road edge is
+   measured as the straight line between two consecutive moved vertices. If the
+   resulting road network is in several pieces, the step keeps the one with the
+   most road length, counting each edge once. Between pieces of equal length it
+   keeps the one with the smallest vertex, comparing x and then y.
 2. **Cities.** The step takes the `clustering.metro_clusters` urban areas with
    the most land, 30 by default and at least 2. To leave certain areas out,
    list patterns in `clustering.exclude_metro_clusters`. To make sure that
