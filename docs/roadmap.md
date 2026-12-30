@@ -70,12 +70,6 @@ Not scheduled. One entry per item: what it is, and why it is not scheduled or wh
   declares one. In `clos_l16_s4` the spines would be tier 1 and the leaves tier 2. The dragonfly designs also give
   their routers the role `leaf` but have no tiers, so the tier cannot follow from the role. Worth doing once a drawing
   or a report orders devices by tier; NetLab's page does not read the value yet.
-- **Device groups of unequal size**: a user wants every site link to survive the loss of one device group. Wiring
-  promises to visit every group before repeating one only for equal groups ([wires of a fixed
-  capacity](recipes.md#wires-of-a-fixed-capacity)). With groups of one and three devices the cycle is `a[1], b[1],
-  b[2], b[3]` (`_device_cycle` in `netlab_topogen/_wiring.py`). The first link of two lines then ends on `a[1]` and
-  `b[1]`, but the second on `b[2]` and `b[3]` alone. Taking a device of the smaller group more often would break the
-  even line count per device, so first decide which of the two matters more.
 - **Augmentation that keeps earlier wiring**: add the wires of an augmented link after `wiring`, so that every earlier
   wire keeps its devices. Today `wiring` runs on the raised budgets, and with `wire_capacity` a larger budget can move
   wires of other links to other devices of the same site. For example, a site with the design `clos_l16_s4` has three

@@ -38,6 +38,14 @@ NetLab-Model 0.5.0.
   `highway_processing.highway_classes` that no road of the archive has, such as
   `"S1100, S1200"` written as one name. Before, the class was ignored if another one had
   roads. Correct it or take it out of the list.
+- **Wires of a fixed capacity**: **BREAKING** `wiring` with `wire_capacity` spreads the
+  wires of a link over halls, racks and any other parts of a site before it returns to
+  one of them, also if they have different sizes. Before, both wires of a link could end
+  in the same hall, or in the larger of two racks, and one failure took the whole link.
+  Wires move only at sites of your own design with parts of different sizes or with
+  several levels, and a router in a small rack can need more ports. If your racks do not
+  fail as a whole, write their routers beside each other to share the wires evenly. See
+  [wires of a fixed capacity](docs/recipes.md#wires-of-a-fixed-capacity).
 - **Traffic recipes**. **BREAKING** In the `traffic` step, change `model: hose`
   to `model: random_hose` and rename the optional `hose` settings block to
   `random_hose`. Each sample draws one symmetric matrix. The same seed and
@@ -115,6 +123,8 @@ NetLab-Model 0.5.0.
   are missing. It also groups nodes by the distance between their positions, so that
   each group can become one place.
 
+- **Links on one device**: with `wire_capacity`, the record of `wiring` lists the links
+  that have a single wire at a site with several edge devices, in `single_device_links`.
 - **Even division over PoPs**: `split_over_pops: even` in `sizing` divides the
   traffic of a city equally over its PoPs with equally long routes between cities,
   and then over the links of each PoP.

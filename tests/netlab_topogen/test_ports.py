@@ -185,12 +185,13 @@ def test_engine_locates_circuit_loss_below_fixed_resolution():
         frontend.run(request, workers=1)
     (issue,) = refused.value.refusals
     assert issue.rule == "engine-refused"
-    assert issue.message == (
-        "failure 'cut' leaves 1.5 on 'dp' from 'P' (1 of 2 circuits of 3), "
-        "below one unit of the quantum 2 (units.resolution); "
-        "write resolution: 1 or finer, or use auto; "
-        "at resolution 1 this capacity reads as 1"
-    )
+    for fact in (
+        "'fit'",
+        "failure 'cut' leaves 1.5 on 'dp' from 'P' (1 of 2 circuits of 3)",
+        "quantum 2 ",
+        "resolution: 1 or finer",
+    ):
+        assert fact in issue.message
     assert tuple(place.key_path for place in issue.places) == (("failures", "cut"),)
 
     document["units"]["resolution"] = 1

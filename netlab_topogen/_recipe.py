@@ -154,6 +154,7 @@ class _StepAnswer(TypedDict):
     augmented_links: NotRequired[dict[str, CapacityChange]]
     unused_names: NotRequired[dict[str, list[str]]]
     assumptions: NotRequired[dict[str, object]]
+    single_device_links: NotRequired[dict[str, dict[str, str]]]
 
 
 class StepRecord(_StepAnswer):
@@ -168,7 +169,13 @@ class StepRecord(_StepAnswer):
 
 
 _IS_DIGEST = re.compile("sha256:[0-9a-f]{64}").fullmatch
-_RESULTS = ("failure_pools", "augmented_links", "unused_names", "assumptions")
+_RESULTS = (
+    "failure_pools",
+    "augmented_links",
+    "unused_names",
+    "assumptions",
+    "single_device_links",
+)
 
 
 def _digest(data: bytes) -> str:

@@ -1,9 +1,10 @@
 """Expand a sized site network into a model of devices and wires."""
 
-from collections.abc import Iterator, Mapping
+from collections import Counter, defaultdict
+from collections.abc import Iterable, Iterator, Mapping, Sequence
 from fractions import Fraction
 from importlib.resources import files
-from itertools import cycle, islice
+from itertools import accumulate
 from math import isfinite
 from typing import cast
 
@@ -17,7 +18,7 @@ from netlab_model import (
 )
 
 from ._numeric import decimal
-from ._recipe import Step, _same
+from ._recipe import Step, StepRecord, _same, _StepAnswer
 from ._sites import _metro_places
 from ._sizing import _KINDS
 from ._split import split_capacity
@@ -206,18 +207,67 @@ def _rates(capacity: _Rates, ends: _Ends) -> tuple[Fraction, Fraction]:
     return rate, rate
 
 
-def _device_cycle(devices: list[str]) -> Iterator[str]:
-    # Take one device from each sibling group before taking its next member.
-    rounds: list[list[str]] = []
-    sizes: dict[str, int] = {}
-    for device in devices:
-        group = device.rpartition("/")[0]
-        position = sizes.get(group, 0)
-        if position == len(rounds):
-            rounds.append([])
-        rounds[position].append(device)
-        sizes[group] = position + 1
-    return cycle(device for row in rounds for device in row)
+def _parts(devices: list[str]) -> list[list[str]]:
+    # The records that hold each device, from the top down, and the device itself. It
+    # stands for the missing levels too, so a device beside a rack counts as a rack.
+    paths = [
+        list(accumulate(device.split("/"), lambda above, name: f"{above}/{name}"))
+        for device in devices
+    ]
+    depth = max(map(len, paths))
+    return [path + path[-1:] * (depth - len(path)) for path in paths]
+
+
+def _spread(devices: list[str], counts: Iterable[int]) -> Iterator[list[str]]:
+    """The devices at one site for the wires of each link.
+
+    A link takes its wires one at a time. The next one goes to a part of the site
+    that the link does not touch yet, from the top level down. Among such parts it
+    goes to the one with the most places left.
+    """
+    counts = list(counts)
+    parts = _parts(devices)
+    size = Counter(part for path in parts for part in set(path))
+    # Whole rounds over the site need the same of every device, so only the wires
+    # beyond them compete for places.
+    places = -(-sum(count % len(devices) for count in counts) // len(devices))
+    while (chosen := _choose(parts, size, counts, places)) is None:
+        places += 1
+    return ([devices[i] for i in link] for link in chosen)
+
+
+def _choose(
+    parts: list[list[str]], size: Mapping[str, int], counts: list[int], places: int
+) -> list[list[int]] | None:
+    """The devices for each link, or None if one of them runs out of places."""
+    left = {part: count * places for part, count in size.items()}
+    chosen = []
+    for count in counts:
+        rounds, extra = divmod(count, len(parts))
+        touched = set(size) if rounds else set[str]()
+        # Beyond the extra wires, this is only the order of the whole rounds.
+        after = dict(left)
+        unused = list(range(len(parts)))
+        link = []
+        for wire in range(len(parts) if rounds else extra):
+            device = min(
+                unused,
+                key=lambda i: (
+                    [part in touched for part in parts[i]],
+                    [-after[part] for part in parts[i]],
+                ),
+            )
+            unused.remove(device)
+            link.append(device)
+            for part in set(parts[device]):
+                after[part] -= 1
+            touched.update(parts[device])
+            if wire + 1 == extra:
+                left = dict(after)
+                if min(left[parts[i][-1]] for i in link) < 0:
+                    return None
+        chosen.append(link * rounds + link[:extra])
+    return chosen
 
 
 def _node_order(nodes: _Records, prefix: str = "") -> Iterator[str]:
@@ -317,6 +367,26 @@ def _wire_link(
         },
         "links": wires,
     }
+
+
+def _site_ends(
+    links: _SiteLinks, counts: Mapping[str, int], devices: Mapping[str, list[str]]
+) -> dict[str, dict[str, list[str]]]:
+    """The devices for the wires of each link, in the order of `counts`, by site."""
+    at: dict[str, list[str]] = defaultdict(list)
+    for name in counts:
+        for site in links[name][0]:
+            at[site].append(name)
+    ends: dict[str, dict[str, list[str]]] = {
+        name: {site: [] for site in links[name][0]} for name in counts
+    }
+    for site, names in at.items():
+        if not devices[site]:
+            continue
+        spread = _spread(devices[site], [counts[name] for name in names])
+        for name, group in zip(names, spread, strict=True):
+            ends[name][site] = group
+    return ends
 
 
 def _plain_links(
@@ -431,25 +501,16 @@ def _wire(
         if wire_capacity is not None
         else {}
     )
-    queues = (
-        {site: _device_cycle(group) for site, group in devices.items()}
-        if counts
-        else {}
-    )
+    spread = _site_ends(site_links, counts, devices)
     for name in counts or site_links:
         ends, kind, budget, via = site_links[name]
-        endpoints = devices
-        if counts:
-            endpoints = {
-                site: list(islice(queues[site], counts[name])) for site in ends
-            }
         links[name] = _wire_link(
             name,
             links[name],
             ends,
             budget,
             kind,
-            endpoints,
+            spread[name] if counts else devices,
             via,
             wire_capacity=wire_capacity,
         )
@@ -477,7 +538,51 @@ def _check_budgets(model: Model, budgets: Mapping[str, _Budget]) -> None:
                 )
 
 
-wiring = Step(
+class _WiringStep(Step):
+    def _answer(
+        self,
+        before: Model,
+        after: Model,
+        record: Sequence[StepRecord],
+        parameters: Mapping[str, object],
+    ) -> _StepAnswer:
+        # Without wire_capacity every link reaches all devices of both sites.
+        if parameters.get("wire_capacity") is None:
+            return {}
+        sites = _site_designs(before, "", None)
+        devices = _edge_devices(after, sites)
+        table = after.links
+        rows = range(len(table))
+        a, b, holders = (
+            table.effective(field).value.decode(rows)
+            for field in ("end_a", "end_b", "held_by")
+        )
+        used: dict[str, dict[str, set[str]]] = {}
+        site_of = {device: site for site, group in devices.items() for device in group}
+        for row, holder in enumerate(holders):
+            pair = cast(_Ends, (a[row], b[row]))
+            if holder == -1 or not all(device in site_of for device in pair):
+                continue
+            if site_of[pair[0]] == site_of[pair[1]]:
+                continue
+            link = used.setdefault(table.addresses[cast(int, holder)], {})
+            for device in pair:
+                link.setdefault(site_of[device], set()).add(device)
+        single = {
+            name: found
+            for name, link in used.items()
+            if (
+                found := {
+                    site: min(group)
+                    for site, group in link.items()
+                    if len(group) == 1 < len(devices[site])
+                }
+            )
+        }
+        return {"single_device_links": single} if single else {}
+
+
+wiring: Step = _WiringStep(
     _wire,
     reads=("network.nodes",),
     writes=("network.nodes", "network.links", "components", "blueprints", "demands"),

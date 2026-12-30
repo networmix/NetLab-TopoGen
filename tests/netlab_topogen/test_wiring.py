@@ -25,7 +25,15 @@ from netlab_model import (
     write_model,
 )
 
-from netlab_topogen import run, site_links, sites, sizing, traffic, wiring
+from netlab_topogen import (
+    equipment,
+    run,
+    site_links,
+    sites,
+    sizing,
+    traffic,
+    wiring,
+)
 from tests.netlab_topogen.five_metros import (
     BUILT_METROS,
     CORRIDORS,
@@ -871,6 +879,8 @@ def test_no_edge_devices_is_a_located_refusal():
     with pytest.raises(ValueError) as error:
         _wire(start, pop="no_edge")
     assert str(error.value) == "link 'ab': site 'A' has no edge devices"
+    with pytest.raises(ValueError, match="link 'ab': site 'A' has no edge devices"):
+        _wire(start, pop="no_edge", wire_capacity=11)
 
 
 @pytest.mark.parametrize("shape", ["counted", "scoped", "untagged"])
@@ -1189,14 +1199,155 @@ def test_parallel_lines_use_metric_before_link_name_and_keep_route():
     assert _wires_over(model, "span") == {"ab/w01"}
 
 
-def test_wire_groups_use_only_the_immediate_parent():
-    start = _pair(1600)
-    rack = {"count": 2, "nodes": {"r": {"count": 2, "attrs.edge": True}}}
-    start["blueprints"]["halls"] = {
-        "nodes": {"hall": {"count": 2, "nodes": {"rack": rack}}}
+def _star(design, counts, **extra):
+    """A site P of this design with a link of each number of wires."""
+    spokes = [f"T{i}" for i in range(len(counts))]
+    return {
+        "network": {
+            "nodes": {site: {"attrs.role": "pop"} for site in ("P", *spokes)},
+            "links": {
+                spoke: _site_link("P", spoke, 800 * count)
+                for spoke, count in zip(spokes, counts, strict=True)
+            },
+        },
+        "blueprints": {"site": {"nodes": design}},
+        **extra,
     }
-    model, _ = _wire(start, pop="halls", wire_capacity=800)
-    assert _values(model, "end_a", ["ab/w01", "ab/w02"]) == {
-        "ab/w01": "A/hall[1]/rack[1]/r[1]",
-        "ab/w02": "A/hall[1]/rack[2]/r[1]",
+
+
+def _routers(count):
+    return {"nodes": {"r": {"count": count, "attrs": {"edge": True, "role": "core"}}}}
+
+
+def _ends_at_p(model, counts):
+    """The devices at P of the wires of each link, without the name of the site."""
+    return [
+        [
+            next(end for end in pair if end.startswith("P/")).removeprefix("P/")
+            for pair in _ends(
+                model, [f"T{i}/w{wire:02}" for wire in range(1, count + 1)]
+            ).values()
+        ]
+        for i, count in enumerate(counts)
+    ]
+
+
+def _spread(design, counts):
+    start = _star(design, counts)
+    return _ends_at_p(_wire(start, pop="site", wire_capacity=800)[0], counts)
+
+
+def test_every_link_reaches_both_racks_of_unequal_size():
+    ends = _spread({"a": _routers(1), "b": _routers(3)}, [2] * 4)
+    assert [{end[0] for end in link} for link in ends] == [{"a", "b"}] * 4
+    loads = Counter(end for link in ends for end in link)
+    assert loads == {"a/r[1]": 4, "b/r[1]": 2, "b/r[2]": 1, "b/r[3]": 1}
+
+
+def test_wires_reach_halls_before_racks_and_racks_before_routers():
+    hall = {"nodes": {"rack": {"count": 2, **_routers(2)}}}
+    (two, four, six) = _spread({"hall": {"count": 2, **hall}}, [2, 4, 6])
+    assert {end.split("/")[0] for end in two} == {"hall[1]", "hall[2]"}
+    assert len({end.rpartition("/")[0] for end in four}) == 4
+    assert len(set(six)) == 6
+    assert {end.split("/")[0] for end in six[:2]} == {"hall[1]", "hall[2]"}
+    assert len({end.rpartition("/")[0] for end in six[:4]}) == 4
+
+
+def test_a_router_beside_a_rack_is_a_part_of_its_own():
+    own = {"attrs": {"edge": True, "role": "core"}}
+    ends = _spread({"old": own, "new": _routers(3)}, [2, 4, 5])
+    assert set(ends[0]) == {"old", "new/r[1]"}
+    assert set(ends[1]) == {"old", "new/r[1]", "new/r[2]", "new/r[3]"}
+    assert len(set(ends[2])) == 4
+    # Beside each other, the same routers are equal parts and share evenly.
+    flat = _spread({"old": own, "new": {"count": 3, **own}}, [2] * 4)
+    assert set(Counter(end for link in flat for end in link).values()) == {2}
+
+
+def _one_port(design, counts):
+    parts = {"Box": {"attrs.ports": 1}, "Optic": {"attrs.capacity": 800}}
+    equip = {"platforms": {"core": "Box"}, "optics": {"core->core": "Optic"}}
+    # The far ends are not under test and have enough routers of one port.
+    start = _star(design, counts, components=parts)
+    start["blueprints"]["site"]["nodes"] = design
+    wired, _ = _wire(start, pop="site", wire_capacity=800)
+    return run(
+        [{"equipment": equip}], steps={"equipment": equipment}, start=wired
+    ), wired
+
+
+def test_a_layout_that_fits_is_found_whatever_link_comes_first():
+    racks = {"a": _routers(4), "b": _routers(1), "c": _routers(3)}
+    for counts in ([2, 3], [3, 2]):
+        # b has one port. The link of two wires must leave it to the other.
+        _, wired = _one_port(racks, counts)
+        ends = _ends_at_p(wired, counts)
+        assert [len({end[0] for end in link}) for link in ends] == counts
+        assert max(Counter(end for link in ends for end in link).values()) == 1
+
+
+def test_too_few_ports_in_a_small_rack_are_refused_with_the_numbers():
+    message = "'P/a/r\\[1\\]' needs 2 ports, but platform 'Box' has 1 available"
+    with pytest.raises(ValueError, match=message):
+        _one_port({"a": _routers(1), "b": _routers(3)}, [2, 2])
+
+
+def _random_part(rng, depth):
+    if not depth or rng.random() < 0.3:
+        return {"attrs": {"edge": True, "role": "core"}}
+    if rng.random() < 0.4:
+        return _routers(rng.randint(1, 4))
+    parts = range(rng.randint(1, 3))
+    return {"nodes": {f"x{i}": _random_part(rng, depth - 1) for i in parts}}
+
+
+@pytest.mark.parametrize("seed", range(12))
+def test_wires_of_random_sites_touch_as_many_parts_as_they_can(seed):
+    rng = Random(seed)
+    design = {f"y{i}": _random_part(rng, 2) for i in range(rng.randint(2, 4))}
+    counts = [rng.randint(1, 12) for _ in range(rng.randint(2, 6))]
+    ends = _spread(design, counts)
+    seen = sorted({end for link in _spread(design, [40]) for end in link})
+    levels = range(1, 1 + max(device.count("/") for device in seen) + 1)
+    for count, link in zip(counts, ends, strict=True):
+        for level in levels:
+            # A device above this level is a part of its own there.
+            def part(end, level=level):
+                return "/".join(end.split("/")[:level])
+
+            for first in range(1, count + 1 if count < len(seen) else 1):
+                parts = {part(end) for end in link[:first]}
+                assert len(parts) == min(first, len({part(end) for end in seen}))
+        rounds = Counter(link)
+        assert max(rounds.values()) - min(rounds[end] for end in seen) <= 1
+
+
+@pytest.mark.parametrize("seed", range(12))
+def test_racks_need_no_more_ports_than_the_site_requires(seed):
+    rng = Random(100 + seed)
+    sizes = [rng.randint(1, 5) for _ in range(rng.randint(2, 5))]
+    counts = [rng.randint(1, len(sizes)) for _ in range(rng.randint(2, 9))]
+    ends = _spread({f"k{i}": _routers(n) for i, n in enumerate(sizes)}, counts)
+    most = max(Counter(end for link in ends for end in link).values())
+    # With p ports each, the j widest links need no more than their j racks hold.
+    widest = sorted(counts, reverse=True)
+    assert most == next(
+        ports
+        for ports in range(1, len(counts) + 1)
+        if all(
+            sum(widest[:j]) <= sum(min(j, ports * size) for size in sizes)
+            for j in range(1, len(counts) + 1)
+        )
+    )
+
+
+def test_record_names_the_links_that_one_router_takes_whole():
+    start = _star({"a": _routers(1), "b": _routers(3)}, [2, 1, 3])
+    _, record = _wire(start, pop="site", wire_capacity=800)
+    assert record[0]["single_device_links"] == {
+        "T1": {"P": "P/b/r[2]", "T1": "T1/b/r[1]"}
     }
+    # A site with one router has nothing to choose from.
+    for params in ({"wire_capacity": 800}, {"pop": "site"}):
+        assert "single_device_links" not in _wire(start, **params)[1][0]

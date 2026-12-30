@@ -117,8 +117,9 @@ The entry of an `augment` step also has
 [`augmented_links`](#raise-the-capacity-of-chosen-links). An entry of
 `equipment` or `ports` with `unused_names: allow` has
 [`unused_names`](#one-table-for-several-designs) if names were left out. An
-entry of `sizing` has [`assumptions`](#traffic-of-a-city-with-several-pops). The
-last entry of the record has `failure_pools`. These count the elements of the finished
+entry of `sizing` has [`assumptions`](#traffic-of-a-city-with-several-pops), and
+one of `wiring` has [`single_device_links`](#wires-of-a-fixed-capacity) if a link
+has only one wire at a site with several edge devices. The last entry of the record has `failure_pools`. These count the elements of the finished
 model from which failure studies usually draw. Counting them adds nothing to
 the model.
 
@@ -758,14 +759,43 @@ budget must be positive, the same in both directions and a whole multiple of
 the wire capacity in decimal arithmetic. The refusal names the link and its
 budget.
 
-These wires are spread evenly over the edge devices. A site takes its devices
-in turn across all of its links: one device from each group in model address
-order, then the second device of each group that has one, and so on. A group
-consists of the devices with the same immediate parent, whatever the levels
-above it. As a result, the numbers of external wires on any two devices of a
-site differ by at most one, each link uses as many different devices as its
-number of wires allows, and with groups of equal size it reaches every group
-before it returns to one.
+These wires are spread over the parts of a site, so that the loss of one part
+takes as few wires of a link as possible. A part is a device or a record that
+holds devices, such as a rack or a hall. Such a record can fail as a whole, and
+all its devices fail with it. A link takes its wires one at a time, and the next
+one always goes to a part that the link does not touch yet: first to another hall,
+then to another rack, then to another device. If several parts qualify, it goes to
+the one with the most places left. A link with more wires than the site has edge
+devices first gives each device the same number, and only the rest is chosen.
+
+For example, a site has a rack `a` with one router and a rack `b` with three. Four
+links of two wires each end in both racks, and if `b` fails, every link keeps one
+wire. The router in `a` then has four wires, and those in `b` have two, one and one.
+A small rack thus needs more ports for each router, and its routers carry a larger
+share of the traffic. If the devices do not fail together, for example because the
+records only tell old routers from new ones, write them beside each other in the
+site, such as `old: {count: 1}` and `new: {count: 3}`. Each is then a part of its
+own, and their numbers of wires differ by at most one. This also holds if all
+records of a level have equal contents, as in the [site
+blueprints](#site-blueprints).
+
+To compare the places that are left, the step gives every device the same number of
+places, the smallest with which it can spread the wires of all links in this way.
+The first link thus leaves the only router of a small rack to a later one that
+needs it. The step does not try all wirings, so in rare cases another one would
+spread the wires as well with a few ports fewer on the fullest device. How many
+ports a platform has is known only to [`equipment`](#equip-a-wired-network) and
+`ports`. If they do not suffice, these steps name the device, the ports that it
+needs and those that it has.
+
+The step looks at each site by itself and only at how its devices are nested. It
+does not see cables, places or power that parts of a site share, nor which part the
+other end of a wire is in.
+
+A link of a single wire ends on one device of each site, whatever the design. The
+record of the step lists such links in `single_device_links`, with that device for
+each site that has several edge devices. Use a smaller `wire_capacity` to give the
+link more wires.
 
 The order in which links are declared has no effect. The step handles them by
 the declaration order of their sites, and links between the same sites by
